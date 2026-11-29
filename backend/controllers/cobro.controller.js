@@ -211,7 +211,15 @@ const estadoCuenta = async (req, res) => {
        ORDER BY ${ORDEN_ESTADO}, s.fecha_vencimiento ASC`,
       [id]
     );
-    return respuestaExito(res, { ...jug[0], cargos }, 'Estado de cuenta obtenido correctamente.');
+    // Entradas y salidas de la caja asociadas al jugador que no son cobros de una deuda
+    const { rows: otrosMovimientos } = await query(
+      `SELECT id_gasto, tipo, categoria, concepto, monto, fecha_gasto, metodo_pago
+       FROM public.gasto_club
+       WHERE id_jugador = $1 AND activo AND id_pago IS NULL
+       ORDER BY fecha_gasto DESC, id_gasto DESC`,
+      [id]
+    );
+    return respuestaExito(res, { ...jug[0], cargos, otros_movimientos: otrosMovimientos }, 'Estado de cuenta obtenido correctamente.');
   } catch (error) {
     console.error('[cobro.controller] estadoCuenta error:', error);
     return respuestaError(res, 'Error al obtener el estado de cuenta.', 500, error.message);
@@ -264,9 +272,9 @@ const registrarPago = async (req, res) => {
         const periodo = etiquetaPeriodo(cargo);
         const texto = [cargo.concepto, `${cargo.apellido} ${cargo.nombre}`, periodo].filter(Boolean).join(' - ');
         await client.query(
-          `INSERT INTO public.gasto_club (concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, id_pago)
-           VALUES ($1, $2, $3, $4, 'INGRESO', $5, $6)`,
-          [texto.slice(0, 255), monto, pago.fecha_pago, cargo.concepto.slice(0, 50), metodo, pago.id_pago]
+          `INSERT INTO public.gasto_club (concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, id_pago, id_jugador)
+           VALUES ($1, $2, $3, $4, 'INGRESO', $5, $6, $7)`,
+          [texto.slice(0, 255), monto, pago.fecha_pago, cargo.concepto.slice(0, 50), metodo, pago.id_pago, cargo.id_jugador]
         );
       }
       return { codigo: 201, pago, saldo_restante: (saldo - centavos(monto)) / 100 };

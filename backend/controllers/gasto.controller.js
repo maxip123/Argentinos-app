@@ -1,31 +1,53 @@
 const { query, withTransaction } = require('../config/db');
 const { respuestaExito, respuestaError } = require('../utils/respuesta');
 const { anularPago } = require('./cobro.controller');
-const { exprDeuda } = require('../utils/deudas');
+const { exprDeuda, SQL_CARGOS_CON_SALDO } = require('../utils/deudas');
 
-// Categoría de los cobros de cuota del modelo anterior (movimientos viejos de la demo)
+// Categoría de los cobros de cuota del modelo anterior (movimientos viejos de la demo): no se carga a mano
 const CATEGORIA_CUOTA_ANTERIOR = 'Cuota Socio';
 
-// Los cobros a jugadores entran a la caja solo desde Cobros, vinculados a su pago: una categoría con el nombre de
-// un concepto (o la de cuotas anterior) no se carga ni se edita a mano.
-const esCategoriaDeCobro = async (categoria) => {
-  if (!categoria) return false;
-  if (categoria === CATEGORIA_CUOTA_ANTERIOR) return true;
-  const { rows } = await query(`SELECT 1 FROM public.concepto_cobro WHERE lower(nombre) = lower($1)`, [categoria]);
+const textoONull = (v) => (v === undefined || v === null ? null : String(v).trim() || null);
+
+/**
+ * Una deuda pendiente no se cobra como movimiento suelto: si es un INGRESO de un jugador y el motivo coincide
+ * (sin mayúsculas ni espacios) con un concepto que ese jugador debe, devuelve el aviso; si no, null.
+ */
+async function avisoDeudaPendiente(tipo, idJugador, categoria) {
+  if (tipo !== 'INGRESO' || !idJugador || !categoria) return null;
+  const { rows } = await query(
+    `SELECT j.apellido, j.nombre, s.concepto
+     FROM (${SQL_CARGOS_CON_SALDO}) s
+     JOIN public.jugador j ON j.id_jugador = s.id_jugador
+     WHERE s.id_jugador = $1 AND NOT s.no_corresponde AND s.saldo > 0
+       AND lower(trim(s.concepto)) = lower(trim($2))
+     LIMIT 1`,
+    [idJugador, categoria]
+  );
+  if (rows.length === 0) return null;
+  const d = rows[0];
+  return `${d.apellido} ${d.nombre} debe ${d.concepto}: cobralo con el botón Cobrar para que la deuda quede saldada.`;
+}
+
+async function jugadorExiste(idJugador) {
+  const { rows } = await query(`SELECT 1 FROM public.jugador WHERE id_jugador = $1 AND activo`, [idJugador]);
   return rows.length > 0;
-};
+}
 
 // GET /api/gastos — Movimientos de tesorería (Entradas y Gastos del club).
-// Filtros opcionales: ?tipo=INGRESO|EGRESO ?categoria= ?desde= ?hasta= ?q= ?limit= ?offset= ?anulados=true
+// Filtros opcionales: ?tipo=INGRESO|EGRESO ?categoria= ?id_jugador= ?desde= ?hasta= ?q= ?limit= ?offset= ?anulados=true
 const obtenerTodos = async (req, res) => {
   try {
-    const { tipo, categoria, desde, hasta, q, limit, offset, anulados } = req.query;
+    const { tipo, categoria, id_jugador, desde, hasta, q, limit, offset, anulados } = req.query;
     const limitNum  = Math.min(parseInt(limit)  || 20, 100);
     const offsetNum = Math.max(parseInt(offset) || 0,  0);
 
-    let sql = `SELECT g.*, u.nombre_completo AS anulado_por_nombre, COUNT(*) OVER() AS total_count
+    let sql = `SELECT g.*, u.nombre_completo AS anulado_por_nombre,
+                      CASE WHEN j.id_jugador IS NOT NULL THEN j.apellido || ', ' || j.nombre END AS nombre_jugador,
+                      (g.id_pago IS NOT NULL) AS es_cobro,
+                      COUNT(*) OVER() AS total_count
                FROM public.gasto_club g
                LEFT JOIN public.perfil_usuario u ON u.id_perfil = g.anulado_por
+               LEFT JOIN public.jugador j ON j.id_jugador = g.id_jugador
                WHERE g.activo = ${anulados === 'true' ? 'FALSE' : 'TRUE'}`;
     const params = [];
 
@@ -35,7 +57,11 @@ const obtenerTodos = async (req, res) => {
     }
     if (categoria) {
       params.push(categoria);
-      sql += ` AND categoria = $${params.length}`;
+      sql += ` AND lower(trim(g.categoria)) = lower(trim($${params.length}))`;
+    }
+    if (id_jugador) {
+      params.push(parseInt(id_jugador, 10));
+      sql += ` AND g.id_jugador = $${params.length}`;
     }
     if (desde) {
       params.push(desde);
@@ -47,7 +73,7 @@ const obtenerTodos = async (req, res) => {
     }
     if (q) {
       params.push(`%${q.trim()}%`);
-      sql += ` AND concepto ILIKE $${params.length}`;
+      sql += ` AND (g.concepto ILIKE $${params.length} OR g.categoria ILIKE $${params.length})`;
     }
 
     sql += ` ORDER BY fecha_gasto DESC, id_gasto DESC`;
@@ -65,6 +91,68 @@ const obtenerTodos = async (req, res) => {
   }
 };
 
+// GET /api/gastos/categorias?tipo= — Motivos ya usados (para sugerir), sin repetir por mayúsculas, del más usado al menos
+const obtenerCategorias = async (req, res) => {
+  try {
+    const tipo = req.query.tipo ? String(req.query.tipo).toUpperCase() : null;
+    const { rows } = await query(
+      `SELECT mode() WITHIN GROUP (ORDER BY trim(categoria)) AS categoria, tipo, COUNT(*)::int AS usos
+       FROM public.gasto_club
+       WHERE activo AND categoria IS NOT NULL AND trim(categoria) <> '' AND ($1::varchar IS NULL OR tipo = $1)
+       GROUP BY lower(trim(categoria)), tipo
+       ORDER BY usos DESC, categoria`,
+      [tipo]
+    );
+    return respuestaExito(res, rows, 'Motivos obtenidos correctamente.');
+  } catch (error) {
+    console.error('[gasto.controller] obtenerCategorias error:', error);
+    return respuestaError(res, 'Error al obtener los motivos.', 500, error.message);
+  }
+};
+
+// GET /api/gastos/balance?anio= — Balance del año como el Excel: una fila por motivo (entradas y salidas), una
+// columna por mes, y al pie entradas, salidas, saldo del mes y acumulado. El mes es el de Argentina.
+const obtenerBalance = async (req, res) => {
+  try {
+    const anio = parseInt(req.query.anio, 10) || new Date().getFullYear();
+    const { rows } = await query(
+      `WITH m AS (
+         SELECT tipo, lower(trim(categoria)) AS clave, trim(categoria) AS categoria, monto,
+                EXTRACT(MONTH FROM (fecha_gasto AT TIME ZONE 'America/Argentina/Buenos_Aires'))::int AS mes
+         FROM public.gasto_club
+         WHERE activo AND EXTRACT(YEAR FROM (fecha_gasto AT TIME ZONE 'America/Argentina/Buenos_Aires')) = $1
+       )
+       SELECT tipo, mode() WITHIN GROUP (ORDER BY categoria) AS categoria,
+              array_agg(mes) AS meses_lista, array_agg(monto) AS montos, SUM(monto) AS total
+       FROM m GROUP BY tipo, clave`,
+      [anio]
+    );
+    const vacio = () => Array(12).fill(0);
+    const redondear = (n) => Math.round(n * 100) / 100;
+    const filas = rows.map((r) => {
+      const meses = vacio();
+      r.meses_lista.forEach((mes, i) => { meses[mes - 1] += Number(r.montos[i]); });
+      return { tipo: r.tipo, categoria: r.categoria, meses: meses.map(redondear), total: redondear(Number(r.total)) };
+    }).sort((a, b) => (a.tipo === b.tipo ? b.total - a.total : a.tipo === 'INGRESO' ? -1 : 1));
+
+    const ingresos = vacio();
+    const egresos = vacio();
+    filas.forEach((f) => f.meses.forEach((v, i) => { (f.tipo === 'INGRESO' ? ingresos : egresos)[i] += v; }));
+    const saldo = ingresos.map((v, i) => redondear(v - egresos[i]));
+    let corrido = 0;
+    const acumulado = saldo.map((v) => { corrido = redondear(corrido + v); return corrido; });
+
+    return respuestaExito(res, {
+      anio,
+      filas,
+      totales: { ingresos: ingresos.map(redondear), egresos: egresos.map(redondear), saldo, acumulado },
+    }, 'Balance obtenido correctamente.');
+  } catch (error) {
+    console.error('[gasto.controller] obtenerBalance error:', error);
+    return respuestaError(res, 'Error al obtener el balance.', 500, error.message);
+  }
+};
+
 // GET /api/gastos/resumen — Ingresos vs egresos del mes, con desglose por categoría y la deuda de los jugadores.
 // Todos los cobros a jugadores ya están en la caja (un INGRESO por pago, con id_pago), así que no se suman aparte.
 const obtenerResumen = async (req, res) => {
@@ -72,7 +160,9 @@ const obtenerResumen = async (req, res) => {
     const { mes, anio } = req.query;
     const mesSel = mes ? parseInt(mes) : new Date().getMonth() + 1;
     const anioSel = anio ? parseInt(anio) : new Date().getFullYear();
-    const delMes = `activo = TRUE AND EXTRACT(MONTH FROM fecha_gasto) = $1 AND EXTRACT(YEAR FROM fecha_gasto) = $2`;
+    // Mes y año en hora de Argentina, igual que el balance anual
+    const fechaAr = `(fecha_gasto AT TIME ZONE 'America/Argentina/Buenos_Aires')`;
+    const delMes = `activo = TRUE AND EXTRACT(MONTH FROM ${fechaAr}) = $1 AND EXTRACT(YEAR FROM ${fechaAr}) = $2`;
 
     const [{ rows: [totales] }, { rows: categoriasRows }, { rows: [deudas] }] = await Promise.all([
       query(
@@ -134,28 +224,33 @@ const obtenerResumen = async (req, res) => {
 // POST /api/gastos — Crear un movimiento (INGRESO o EGRESO)
 const crear = async (req, res) => {
   try {
-    const { concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, comprobante_url } = req.body;
-    if (!concepto || !monto) {
-      return respuestaError(res, 'Concepto y monto son requeridos.', 400);
+    const { monto, fecha_gasto, tipo, metodo_pago, comprobante_url } = req.body;
+    // categoria = motivo (texto libre, obligatorio); concepto = detalle (opcional, si falta se usa el motivo)
+    const categoria = textoONull(req.body.categoria);
+    const concepto = textoONull(req.body.concepto) || categoria;
+    const idJugador = req.body.id_jugador ? parseInt(req.body.id_jugador, 10) : null;
+    if (!categoria) return respuestaError(res, 'Escribí el motivo del movimiento.', 400);
+    if (categoria.toLowerCase() === CATEGORIA_CUOTA_ANTERIOR.toLowerCase()) {
+      return respuestaError(res, 'Las cuotas se cobran desde Cuotas y deudas, con el botón Cobrar.', 400);
     }
-    if (await esCategoriaDeCobro(categoria)) {
-      return respuestaError(res, 'Los cobros a jugadores se registran desde Cobros, no como movimiento manual.', 400);
-    }
+    if (idJugador && !(await jugadorExiste(idJugador))) return respuestaError(res, 'Jugador no encontrado.', 404);
 
     const tipoNormalizado = (tipo && tipo.toUpperCase() === 'INGRESO') ? 'INGRESO' : 'EGRESO';
-    const categoriaDefecto = tipoNormalizado === 'INGRESO' ? 'Entradas Partido' : 'General';
+    const aviso = await avisoDeudaPendiente(tipoNormalizado, idJugador, categoria);
+    if (aviso) return respuestaError(res, aviso, 409);
 
     const { rows } = await query(
-      `INSERT INTO public.gasto_club (concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, comprobante_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      `INSERT INTO public.gasto_club (concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, comprobante_url, id_jugador)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
       [
-        concepto.trim(),
+        concepto.slice(0, 255),
         parseFloat(monto),
         fecha_gasto ? new Date(fecha_gasto) : new Date(),
-        categoria || categoriaDefecto,
+        categoria,
         tipoNormalizado,
         metodo_pago || 'Efectivo',
         comprobante_url || null,
+        idJugador,
       ]
     );
 
@@ -171,19 +266,31 @@ const crear = async (req, res) => {
 const actualizar = async (req, res) => {
   try {
     const { id } = req.params;
-    const { concepto, monto, fecha_gasto, categoria, tipo, metodo_pago, comprobante_url } = req.body;
+    const { monto, fecha_gasto, tipo, metodo_pago, comprobante_url } = req.body;
+    const categoria = textoONull(req.body.categoria);
+    const concepto = req.body.concepto === undefined ? undefined : textoONull(req.body.concepto);
+    const cambiaJugador = Object.prototype.hasOwnProperty.call(req.body, 'id_jugador');
+    const idJugadorNuevo = req.body.id_jugador ? parseInt(req.body.id_jugador, 10) : null;
 
     const { rows: actuales } = await query(
-      `SELECT categoria, id_pago, id_cuota FROM public.gasto_club WHERE id_gasto = $1 AND activo = TRUE`,
+      `SELECT * FROM public.gasto_club WHERE id_gasto = $1 AND activo = TRUE`,
       [id]
     );
     if (actuales.length === 0) return respuestaError(res, 'Movimiento no encontrado.', 404);
     const actual = actuales[0];
-    if (actual.id_pago || actual.id_cuota || (await esCategoriaDeCobro(actual.categoria)) || (await esCategoriaDeCobro(categoria))) {
-      return respuestaError(res, 'Un cobro a un jugador no se edita: anulalo y registrá el cobro correcto desde Cobros.', 409);
+    if (actual.id_pago || actual.id_cuota || actual.categoria === CATEGORIA_CUOTA_ANTERIOR) {
+      return respuestaError(res, 'Un cobro a un jugador no se edita: anulalo y registrá el cobro correcto desde Cuotas y deudas.', 409);
     }
+    if (req.body.categoria !== undefined && !categoria) return respuestaError(res, 'El motivo no puede quedar vacío.', 400);
+    if (cambiaJugador && idJugadorNuevo && !(await jugadorExiste(idJugadorNuevo))) return respuestaError(res, 'Jugador no encontrado.', 404);
 
     const tipoNormalizado = tipo ? (tipo.toUpperCase() === 'INGRESO' ? 'INGRESO' : 'EGRESO') : null;
+    const aviso = await avisoDeudaPendiente(
+      tipoNormalizado || actual.tipo,
+      cambiaJugador ? idJugadorNuevo : actual.id_jugador,
+      categoria || actual.categoria
+    );
+    if (aviso) return respuestaError(res, aviso, 409);
 
     const { rows } = await query(
       `UPDATE public.gasto_club
@@ -193,11 +300,12 @@ const actualizar = async (req, res) => {
            categoria       = COALESCE($4, categoria),
            tipo            = COALESCE($5, tipo),
            metodo_pago     = COALESCE($6, metodo_pago),
-           comprobante_url = COALESCE($7, comprobante_url)
+           comprobante_url = COALESCE($7, comprobante_url),
+           id_jugador      = CASE WHEN $9::boolean THEN $10::bigint ELSE id_jugador END
        WHERE id_gasto = $8 AND activo = TRUE
        RETURNING *`,
       [
-        concepto?.trim(),
+        concepto === undefined ? null : (concepto || categoria || actual.categoria),
         monto ? parseFloat(monto) : null,
         fecha_gasto ? new Date(fecha_gasto) : null,
         categoria,
@@ -205,6 +313,8 @@ const actualizar = async (req, res) => {
         metodo_pago,
         comprobante_url,
         id,
+        cambiaJugador,
+        idJugadorNuevo,
       ]
     );
 
@@ -261,4 +371,4 @@ const anular = async (req, res) => {
   }
 };
 
-module.exports = { obtenerTodos, obtenerResumen, crear, actualizar, anular };
+module.exports = { obtenerTodos, obtenerCategorias, obtenerBalance, obtenerResumen, crear, actualizar, anular };

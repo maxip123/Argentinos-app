@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import api from '../../../api/axios';
 import { FaTimes, FaExclamationCircle } from 'react-icons/fa';
 import { fechaClub } from '../../../utils/fechas';
-import { MESES, leerMonto, vencimientoSugerido, nombreJugador } from '../../../utils/cobros';
+import { MESES, leerMonto, vencimientoSugerido, vencimientoNoMensual, nombreJugador } from '../../../utils/cobros';
 
 const claseInput =
   'w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30 focus:border-[#991b1b]';
@@ -19,13 +19,17 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
   const [jugadores, setJugadores] = useState([]);
   const [destino, setDestino] = useState(jugadorFijo ? 'jugador' : 'equipo');
   const [busqueda, setBusqueda] = useState('');
+  // Concepto: se elige uno existente o se escribe uno nuevo (se crea al guardar)
+  const [nombreConcepto, setNombreConcepto] = useState('');
+  const [mensualNuevo, setMensualNuevo] = useState(false);
+  const [guardarMonto, setGuardarMonto] = useState(false);
+  const [confirmarQuitar, setConfirmarQuitar] = useState(false);
   const [form, setForm] = useState({
-    id_concepto: '',
     monto: '',
     periodo_mes: mesHoy,
     periodo_anio: anioHoy,
     descripcion: '',
-    fecha_vencimiento: vencimientoSugerido(mesHoy, anioHoy),
+    fecha_vencimiento: vencimientoNoMensual(hoy),
     id_equipo: equipoInicial ? String(equipoInicial) : '',
     id_jugador: jugadorFijo ? String(jugadorFijo.id_jugador) : '',
   });
@@ -49,20 +53,41 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
     return () => { vigente = false; };
   }, [jugadorFijo]);
 
-  const concepto = conceptos.find((c) => String(c.id_concepto) === String(form.id_concepto));
+  const clave = (t) => String(t ?? '').trim().toLowerCase();
+  const concepto = conceptos.find((c) => clave(c.nombre) === clave(nombreConcepto));
+  const esNuevo = Boolean(nombreConcepto.trim()) && !concepto;
+  const esMensual = concepto ? Boolean(concepto.es_mensual) : mensualNuevo;
+  // Monto distinto del habitual de un concepto existente: se ofrece guardarlo para la próxima
+  const montoEscrito = leerMonto(form.monto);
+  const montoDistinto = Boolean(concepto && montoEscrito && Number(montoEscrito) !== Number(concepto.monto_sugerido || 0));
+
+  // Saca un concepto (por ejemplo, uno mal escrito) de la lista; las deudas ya cargadas no cambian
+  const quitarConcepto = async () => {
+    try {
+      await api.put(`/cobros/conceptos/${concepto.id_concepto}`, { activo: false });
+      setConceptos((prev) => prev.filter((c) => c.id_concepto !== concepto.id_concepto));
+      setNombreConcepto('');
+      setConfirmarQuitar(false);
+    } catch (err) {
+      setError(err.response?.data?.mensaje || 'No se pudo quitar de la lista.');
+    }
+  };
   const jugadoresFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     const lista = q ? jugadores.filter((j) => nombreJugador(j).toLowerCase().includes(q)) : jugadores;
     return lista.slice(0, 50);
   }, [jugadores, busqueda]);
 
-  const elegirConcepto = (id) => {
-    const c = conceptos.find((x) => String(x.id_concepto) === String(id));
+  const elegirConcepto = (texto) => {
+    setNombreConcepto(texto);
+    setConfirmarQuitar(false);
+    setGuardarMonto(false);
+    const c = conceptos.find((x) => clave(x.nombre) === clave(texto));
+    if (!c) return;
     setForm((f) => ({
       ...f,
-      id_concepto: id,
-      monto: c?.monto_sugerido ? String(Number(c.monto_sugerido)) : f.monto,
-      fecha_vencimiento: c?.es_mensual ? vencimientoSugerido(f.periodo_mes, f.periodo_anio) : f.fecha_vencimiento,
+      monto: c.monto_sugerido ? String(Number(c.monto_sugerido)) : f.monto,
+      fecha_vencimiento: c.es_mensual ? vencimientoSugerido(f.periodo_mes, f.periodo_anio) : vencimientoNoMensual(hoy),
     }));
   };
 
@@ -76,7 +101,8 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
   const handleSubmit = async (e) => {
     e.preventDefault();
     const monto = leerMonto(form.monto);
-    if (!concepto) return setError('Elegí un concepto.');
+    if (!nombreConcepto.trim()) return setError('Elegí o escribí qué se cobra (por ejemplo, Cuota mensual o Seguro).');
+    if (nombreConcepto.trim().length > 50) return setError('El nombre de lo que se cobra no puede superar 50 caracteres.');
     if (!monto) return setError('Escribí un monto válido, sin puntos de miles (ej. 20000 o 20000,50).');
     if (destino === 'equipo' && !form.id_equipo) return setError('Elegí el equipo.');
     if (destino === 'jugador' && !form.id_jugador) return setError('Elegí el jugador.');
@@ -85,16 +111,30 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
     setCargando(true);
     setError('');
     try {
+      // Concepto nuevo: se crea primero y se usa su id
+      let idConcepto = concepto?.id_concepto;
+      if (!idConcepto) {
+        const resConcepto = await api.post('/cobros/conceptos', {
+          nombre: nombreConcepto.trim(), es_mensual: mensualNuevo, monto_sugerido: monto,
+        });
+        idConcepto = resConcepto.data.data.id_concepto;
+        // Si la deuda falla y se reintenta, el concepto ya existe: no se vuelve a crear
+        setConceptos((prev) => [...prev, { activo: true, ...resConcepto.data.data }]);
+      }
       const res = await api.post('/cobros/cargos', {
-        id_concepto: Number(form.id_concepto),
+        id_concepto: Number(idConcepto),
         monto,
         fecha_vencimiento: form.fecha_vencimiento,
-        periodo_mes: concepto.es_mensual ? form.periodo_mes : null,
-        periodo_anio: concepto.es_mensual ? form.periodo_anio : null,
+        periodo_mes: esMensual ? form.periodo_mes : null,
+        periodo_anio: esMensual ? form.periodo_anio : null,
         descripcion: form.descripcion.trim() || null,
         id_equipo: form.id_equipo ? Number(form.id_equipo) : null,
         id_jugador: destino === 'jugador' ? Number(form.id_jugador) : null,
       });
+      // Monto nuevo como habitual del concepto (si falla, la deuda ya quedó cargada igual)
+      if (concepto && guardarMonto && montoDistinto) {
+        await api.put(`/cobros/conceptos/${concepto.id_concepto}`, { monto_sugerido: monto }).catch(() => {});
+      }
       onCargado(res.data.mensaje);
       onClose();
     } catch (err) {
@@ -114,7 +154,7 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
         <div className="bg-gradient-to-r from-[#991b1b] to-[#7f1d1d] text-white p-4 sm:p-5 flex items-center justify-between shrink-0">
           <div className="min-w-0">
             <span className="text-[10px] font-mono uppercase tracking-widest text-red-200 font-bold">Cobros</span>
-            <h3 className="font-headline text-lg sm:text-xl uppercase tracking-wide">Cargar deuda</h3>
+            <h3 className="font-headline text-lg sm:text-xl uppercase tracking-wide">Cargar cuota o deuda</h3>
             {jugadorFijo && <p className="text-xs text-red-100 truncate">{nombreJugador(jugadorFijo)}</p>}
           </div>
           <button onClick={onClose} className="text-white/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10" aria-label="Cerrar">
@@ -131,13 +171,43 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
 
           <div className="grid grid-cols-2 gap-3">
             <div className="col-span-2 sm:col-span-1">
-              <label className={claseLabel}>Concepto *</label>
-              <select value={form.id_concepto} onChange={(e) => elegirConcepto(e.target.value)} className={claseInput}>
-                <option value="">Elegir...</option>
-                {conceptos.map((c) => (
-                  <option key={c.id_concepto} value={c.id_concepto}>{c.nombre}</option>
-                ))}
-              </select>
+              <label className={claseLabel}>Qué se cobra *</label>
+              <input
+                type="text" maxLength={50} list="conceptos-deuda"
+                value={nombreConcepto}
+                onChange={(e) => elegirConcepto(e.target.value)}
+                placeholder="Cuota mensual, Seguro..."
+                className={claseInput}
+              />
+              <datalist id="conceptos-deuda">
+                {conceptos.map((c) => <option key={c.id_concepto} value={c.nombre} />)}
+              </datalist>
+              {esNuevo && (
+                <label className="mt-1.5 flex items-center gap-2 text-[11px] text-slate-600">
+                  <input type="checkbox" checked={mensualNuevo} onChange={(e) => {
+                    setMensualNuevo(e.target.checked);
+                    setForm((f) => ({
+                      ...f,
+                      fecha_vencimiento: e.target.checked ? vencimientoSugerido(f.periodo_mes, f.periodo_anio) : vencimientoNoMensual(hoy),
+                    }));
+                  }} />
+                  Se cobra todos los meses (nuevo)
+                </label>
+              )}
+              {concepto && !confirmarQuitar && (
+                <button type="button" onClick={() => setConfirmarQuitar(true)} className="mt-1 text-[11px] text-slate-500 hover:text-red-700 underline">
+                  Quitar «{concepto.nombre}» de la lista
+                </button>
+              )}
+              {concepto && confirmarQuitar && (
+                <div className="mt-1.5 bg-slate-50 border border-slate-200 rounded-lg p-2 text-[11px] text-slate-700 space-y-1.5">
+                  <p>No va a aparecer más para elegir. Las deudas que ya tienen este motivo no cambian.</p>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={quitarConcepto} className="px-2.5 py-1 rounded-md bg-red-700 text-white font-bold">Sí, quitar</button>
+                    <button type="button" onClick={() => setConfirmarQuitar(false)} className="px-2.5 py-1 rounded-md bg-white border border-slate-300">No</button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="col-span-2 sm:col-span-1">
               <label className={claseLabel}>Monto ($) *</label>
@@ -147,10 +217,16 @@ export default function CargarDeudaModal({ jugadorFijo = null, equipoInicial = '
                 onChange={(e) => setForm({ ...form, monto: e.target.value })}
                 className={claseInput}
               />
+              {montoDistinto && (
+                <label className="mt-1.5 flex items-start gap-2 text-[11px] text-slate-600">
+                  <input type="checkbox" className="mt-0.5" checked={guardarMonto} onChange={(e) => setGuardarMonto(e.target.checked)} />
+                  Usar este monto para {concepto.nombre} la próxima vez
+                </label>
+              )}
             </div>
           </div>
 
-          {concepto?.es_mensual ? (
+          {esMensual ? (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className={claseLabel}>Mes *</label>

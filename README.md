@@ -43,7 +43,7 @@ Padrón, planteles, cobros y caja para la dirigencia.
 | **Zonas** | Torneos con una zona o varias: una tabla por zona, y los interzonales suman en la zona de cada equipo. |
 | **Equipos** | Gestionar los equipos del club y los rivales, con planteles y cuerpo técnico. |
 | **Jugadores** | Padrón completo. Un mismo jugador puede estar en varios equipos del club a la vez. |
-| **Finanzas** | Deudas por concepto (cuota, inscripción, seguro y otros) con cobros parciales, canjes, planilla por equipo y libro de caja con ingresos y egresos. |
+| **Finanzas** | Tres pestañas: cuotas y deudas de los jugadores (con estado en palabras, cobros parciales y canjes), entradas y salidas con motivo libre y jugador opcional, y balance anual por motivo y mes descargable en Excel. |
 | **Historial** | Consultar y administrar las ediciones archivadas. |
 | **Usuarios** | Cuentas y permisos para cada rol del club. |
 
@@ -230,7 +230,7 @@ Todas las rutas cuelgan de `/api` y responden con el mismo formato:
 | Cuerpo técnico | `/api/cuerpo-tecnico` | Staff de cada equipo |
 | Sedes | `/api/sedes` | Canchas y predios |
 | Cobros | `/api/cobros` | Conceptos, deudas, pagos y estado de cuenta (requiere sesión) |
-| Caja | `/api/gastos` | Libro de caja y resumen mensual (requiere sesión) |
+| Caja | `/api/gastos` | Entradas y salidas, motivos sugeridos, resumen mensual y balance anual (requiere sesión) |
 
 ### Roles
 

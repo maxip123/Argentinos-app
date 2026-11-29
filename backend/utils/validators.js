@@ -172,6 +172,26 @@ const validarActualizarConcepto = [
   body('activo').optional().isBoolean().withMessage('"Activo" debe ser verdadero o falso.').toBoolean(),
 ];
 
+// ─── CAJA ─────────────────────────────────────────────────────────────────────
+// categoria = motivo (texto libre), concepto = detalle (opcional)
+const camposMovimiento = [
+  body('categoria').optional({ nullable: true }).isString().withMessage('El motivo debe ser texto.')
+    .isLength({ max: 50 }).withMessage('El motivo no puede superar 50 caracteres.'),
+  body('concepto').optional({ nullable: true }).isString().withMessage('El detalle debe ser texto.')
+    .isLength({ max: 255 }).withMessage('El detalle no puede superar 255 caracteres.'),
+  body('id_jugador').optional({ nullable: true, checkFalsy: true }).isInt({ min: 1 }).withMessage('Jugador inválido.'),
+  body('tipo').optional().isIn(['INGRESO', 'EGRESO', 'ingreso', 'egreso']).withMessage('El tipo debe ser entrada o salida.'),
+];
+const validarCrearMovimiento = [
+  body('categoria').isString().trim().notEmpty().withMessage('Escribí el motivo del movimiento.'),
+  campoMonto('monto'),
+  ...camposMovimiento,
+];
+const validarActualizarMovimiento = [
+  param('id').isInt({ min: 1 }).withMessage('El ID debe ser un número entero positivo.'),
+  ...camposMovimiento,
+];
+
 const validarCargarDeuda = [
   body('id_concepto').isInt({ min: 1 }).withMessage('Elegí un concepto.'),
   campoMonto('monto'),
@@ -232,6 +252,8 @@ module.exports = {
   validarConcepto,
   validarActualizarConcepto,
   validarCargarDeuda,
+  validarCrearMovimiento,
+  validarActualizarMovimiento,
   validarRegistrarPago,
   validarMotivo,
   validarLogin,

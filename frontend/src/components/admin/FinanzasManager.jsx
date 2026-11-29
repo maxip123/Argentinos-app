@@ -6,9 +6,9 @@ import usePaginacion from '../../hooks/usePaginacion';
 import { formatFecha, fechaClub, mediodiaClub } from '../../utils/fechas';
 import EstadoCuentaModal from './cobros/EstadoCuentaModal';
 import CargarDeudaModal from './cobros/CargarDeudaModal';
-import ConceptosModal from './cobros/ConceptosModal';
 import PlanillaEquipo from './cobros/PlanillaEquipo';
-import { formatearMonto, nombreJugador } from '../../utils/cobros';
+import BuscadorJugador from './cobros/BuscadorJugador';
+import { formatearMonto, nombreJugador, estadoDeuda, tituloDeuda, resumenDeudaJugador, balanceACsv } from '../../utils/cobros';
 import {
   FaMoneyBillWave,
   FaArrowDown,
@@ -34,29 +34,6 @@ import {
 const MESES = [
   '', 'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
-];
-
-const CATEGORIAS_ENTRADA = [
-  'Entradas Partido',
-  'Sponsors y Publicidad',
-  'Cantina / Buffet',
-  'Venta de Indumentaria',
-  'Eventos y Rifas',
-  'Alquiler de Canchas',
-  'Donaciones',
-  'Otro Ingreso',
-];
-
-const CATEGORIAS_GASTO = [
-  'Infraestructura',
-  'Equipamiento Deportivo',
-  'Sueldos y Honorarios',
-  'Arbitraje',
-  'Viáticos y Traslados',
-  'Servicios Públicos',
-  'Mantenimiento',
-  'General',
-  'Otro Gasto',
 ];
 
 const ESTADO_CONFIG = {
@@ -175,6 +152,91 @@ function ModalAnularMovimiento({ movimiento, onClose, onSuccess }) {
   );
 }
 
+/* De dónde viene un movimiento: del cobro de una deuda o cargado a mano */
+function OrigenMovimiento({ movimiento }) {
+  const cobro = movimiento.es_cobro || Boolean(movimiento.id_pago);
+  return (
+    <span className={`inline-block ml-1.5 px-2 py-0.5 rounded text-[10px] font-title font-bold uppercase ${
+      cobro ? 'bg-blue-50 text-[#151f89] border border-blue-200' : 'bg-slate-100 text-slate-500 border border-slate-200'
+    }`}>
+      {cobro ? 'Cobro' : 'Manual'}
+    </span>
+  );
+}
+
+/* ─── Balance del año: motivos por mes, como el Excel ─────────────────────── */
+const MESES_CORTOS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+const celdaMonto = (n) => (Number(n) ? formatearMonto(n) : <span className="text-slate-300">—</span>);
+
+function descargarBalance(balance) {
+  // BOM para que Excel lea bien los acentos
+  const blob = new Blob(['\ufeff' + balanceACsv(balance)], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `balance-${balance.anio}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function TablaBalance({ balance }) {
+  const ingresos = balance.filas.filter((f) => f.tipo === 'INGRESO');
+  const egresos = balance.filas.filter((f) => f.tipo === 'EGRESO');
+  const t = balance.totales;
+  const suma = (arr) => arr.reduce((a, b) => a + (Number(b) || 0), 0);
+  const primera = 'sticky left-0 z-10 bg-white p-2.5 text-left font-title font-bold text-slate-800 min-w-[150px] max-w-[200px] truncate border-r border-slate-100';
+  const celda = 'p-2.5 text-right font-mono whitespace-nowrap';
+  const fila = (f) => (
+    <tr key={`${f.tipo}-${f.categoria}`} className="border-b border-slate-50">
+      <td className={primera} title={f.categoria}>
+        <span className={`inline-block w-2 h-2 rounded-full mr-1.5 ${f.tipo === 'INGRESO' ? 'bg-emerald-500' : 'bg-red-500'}`} />
+        {f.categoria}
+      </td>
+      {f.meses.map((v, i) => <td key={i} className={celda}>{celdaMonto(v)}</td>)}
+      <td className={`${celda} font-bold`}>{formatearMonto(f.total)}</td>
+    </tr>
+  );
+  const pie = (titulo, valores, total, color) => (
+    <tr className="border-t border-slate-200 bg-slate-50">
+      <td className={`${primera} bg-slate-50 uppercase text-[11px]`}>{titulo}</td>
+      {valores.map((v, i) => <td key={i} className={`${celda} font-bold ${color(v)}`}>{formatearMonto(v)}</td>)}
+      <td className={`${celda} font-bold ${color(total)}`}>{formatearMonto(total)}</td>
+    </tr>
+  );
+  const signo = (v) => (Number(v) < 0 ? 'text-red-700' : 'text-slate-900');
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-xs border-collapse">
+        <thead>
+          <tr className="bg-slate-50 border-b border-slate-200 font-headline text-[11px] text-slate-500 uppercase tracking-wider">
+            <th className={`${primera} bg-slate-50 font-headline text-slate-500`}>Motivo</th>
+            {MESES_CORTOS.map((m) => <th key={m} className="p-2.5 text-right">{m}</th>)}
+            <th className="p-2.5 text-right">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ingresos.length > 0 && (
+            <tr><td colSpan={14} className="sticky left-0 bg-emerald-50/60 p-2 font-headline text-[11px] uppercase tracking-wider text-emerald-800">Entra</td></tr>
+          )}
+          {ingresos.map(fila)}
+          {egresos.length > 0 && (
+            <tr><td colSpan={14} className="sticky left-0 bg-red-50/60 p-2 font-headline text-[11px] uppercase tracking-wider text-red-800">Sale</td></tr>
+          )}
+          {egresos.map(fila)}
+        </tbody>
+        <tfoot>
+          {pie('Total entra', t.ingresos, suma(t.ingresos), () => 'text-emerald-700')}
+          {pie('Total sale', t.egresos, suma(t.egresos), () => 'text-red-700')}
+          {pie('Saldo del mes', t.saldo, suma(t.saldo), signo)}
+          {pie('Acumulado', t.acumulado, t.acumulado[11] ?? 0, signo)}
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
 /* Quién, cuándo y por qué se anuló un movimiento */
 function DetalleAnulacion({ movimiento }) {
   return (
@@ -186,42 +248,72 @@ function DetalleAnulacion({ movimiento }) {
   );
 }
 
-/* ─── Modal de Movimiento de Caja (Entrada o Gasto) ─────────────────────────── */
-function ModalMovimiento({ movimiento, tipoInicial = 'INGRESO', onClose, onSuccess }) {
+/* ─── Modal de Movimiento de Caja (entra o sale plata) ───────────────────────── */
+// Motivo libre (con sugerencias de los ya usados), detalle opcional y jugador opcional.
+// Si es una entrada de un jugador que debe algo, se muestran sus deudas para cobrarlas con el botón Cobrar.
+function ModalMovimiento({ movimiento, tipoInicial = 'INGRESO', onClose, onSuccess, onCobrarDeuda }) {
   const isEdit = !!movimiento?.id_gasto;
   const [tipo, setTipo] = useState(movimiento?.tipo || tipoInicial);
   const [form, setForm] = useState({
-    concepto: movimiento?.concepto || '',
+    categoria: movimiento?.categoria || '',
+    concepto: movimiento && movimiento.concepto !== movimiento.categoria ? movimiento.concepto : '',
     monto: movimiento?.monto || '',
     fecha_gasto: fechaClub(movimiento?.fecha_gasto || new Date()),
-    categoria: movimiento?.categoria || (tipo === 'INGRESO' ? 'Entradas Partido' : 'General'),
     metodo_pago: movimiento?.metodo_pago || 'Efectivo',
   });
+  const [jugador, setJugador] = useState(
+    movimiento?.id_jugador ? { id_jugador: Number(movimiento.id_jugador), etiqueta: movimiento.nombre_jugador } : null
+  );
+  const [sugerencias, setSugerencias] = useState([]);
+  const [cuenta, setCuenta] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState('');
 
-  // Sincronizar categorías por defecto al alternar tipo
-  const handleCambioTipo = (nuevoTipo) => {
-    setTipo(nuevoTipo);
-    setForm(prev => ({
-      ...prev,
-      categoria: nuevoTipo === 'INGRESO' ? 'Entradas Partido' : 'General',
-    }));
-  };
+  useEffect(() => {
+    let vigente = true;
+    api.get(`/gastos/categorias?tipo=${tipo}`)
+      .then((res) => vigente && setSugerencias((res.data.data || []).map((c) => c.categoria)))
+      .catch(() => {});
+    return () => { vigente = false; };
+  }, [tipo]);
+
+  // Deudas pendientes del jugador elegido (solo para entradas)
+  useEffect(() => {
+    let vigente = true;
+    if (!jugador || tipo !== 'INGRESO') { setCuenta(null); return undefined; }
+    api.get(`/cobros/jugadores/${jugador.id_jugador}/estado-cuenta`)
+      .then((res) => vigente && setCuenta(res.data.data))
+      .catch(() => vigente && setCuenta(null));
+    return () => { vigente = false; };
+  }, [jugador, tipo]);
+
+  const pendientes = (cuenta?.cargos || [])
+    .filter((c) => !c.no_corresponde && Number(c.saldo) > 0)
+    .map((c) => ({ ...c, est: estadoDeuda(c, fechaClub()) }))
+    .sort((a, b) => a.est.orden - b.est.orden);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.concepto || !form.monto) { setError('Concepto y monto son obligatorios.'); return; }
+    if (!form.categoria.trim()) { setError('Escribí el motivo.'); return; }
+    if (!form.monto) { setError('Escribí el monto.'); return; }
     setCargando(true);
     setError('');
     try {
-      const payload = { ...form, tipo, fecha_gasto: mediodiaClub(form.fecha_gasto) };
+      const payload = {
+        tipo,
+        categoria: form.categoria.trim(),
+        concepto: form.concepto.trim() || null,
+        monto: form.monto,
+        fecha_gasto: mediodiaClub(form.fecha_gasto),
+        metodo_pago: form.metodo_pago,
+        id_jugador: jugador?.id_jugador ?? null,
+      };
       if (isEdit) {
         await api.put(`/gastos/${movimiento.id_gasto}`, payload);
         onSuccess('Movimiento actualizado correctamente.');
       } else {
         await api.post('/gastos', payload);
-        onSuccess(tipo === 'INGRESO' ? 'Entrada del club registrada con éxito.' : 'Gasto registrado correctamente.');
+        onSuccess(tipo === 'INGRESO' ? 'Entrada registrada.' : 'Salida registrada.');
       }
       onClose();
     } catch (err) {
@@ -231,24 +323,21 @@ function ModalMovimiento({ movimiento, tipoInicial = 'INGRESO', onClose, onSucce
     }
   };
 
-  const categoriasDisponibles = tipo === 'INGRESO' ? CATEGORIAS_ENTRADA : CATEGORIAS_GASTO;
+  const claseInput = 'w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
-        {/* Encabezado según tipo */}
         <div className={`p-4 sm:p-5 flex items-center justify-between text-white transition-colors duration-300 shrink-0 ${
           tipo === 'INGRESO' ? 'bg-gradient-to-r from-emerald-700 to-teal-800' : 'bg-gradient-to-r from-[#991b1b] to-rose-900'
         }`}>
           <div>
-            <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-100 font-bold">
-              {tipo === 'INGRESO' ? 'Tesorería — Ingreso Club' : 'Tesorería — Egreso Club'}
-            </span>
+            <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-100 font-bold">Entradas y salidas</span>
             <h3 className="font-headline text-lg sm:text-xl uppercase tracking-wide">
-              {isEdit ? 'Editar Movimiento' : (tipo === 'INGRESO' ? 'Registrar Entrada / Ingreso' : 'Registrar Gasto / Salida')}
+              {isEdit ? 'Editar movimiento' : (tipo === 'INGRESO' ? 'Entra plata' : 'Sale plata')}
             </h3>
           </div>
-          <button onClick={onClose} className="text-white/80 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/10">
+          <button onClick={onClose} className="text-white/80 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/10" aria-label="Cerrar">
             <FaTimes />
           </button>
         </div>
@@ -260,45 +349,43 @@ function ModalMovimiento({ movimiento, tipoInicial = 'INGRESO', onClose, onSucce
             </div>
           )}
 
-          {/* Selector de Tipo si es nuevo */}
           {!isEdit && (
-            <div>
-              <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1.5">Tipo de Movimiento</label>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+              {[['INGRESO', 'Entra plata', FaArrowDown, 'bg-emerald-600'], ['EGRESO', 'Sale plata', FaArrowUp, 'bg-[#991b1b]']].map(([valor, texto, Icono, color]) => (
                 <button
-                  type="button"
-                  onClick={() => handleCambioTipo('INGRESO')}
-                  className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-headline uppercase tracking-wider transition-all ${
-                    tipo === 'INGRESO'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
+                  key={valor} type="button" onClick={() => setTipo(valor)}
+                  className={`flex items-center justify-center gap-2 py-2.5 rounded-lg text-xs font-headline uppercase tracking-wider transition-all ${
+                    tipo === valor ? `${color} text-white shadow-sm` : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <FaArrowDown className="text-[10px]" /> Entrada / Ingreso
+                  <Icono className="text-[10px]" /> {texto}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleCambioTipo('EGRESO')}
-                  className={`flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-headline uppercase tracking-wider transition-all ${
-                    tipo === 'EGRESO'
-                      ? 'bg-[#991b1b] text-white shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <FaArrowUp className="text-[10px]" /> Gasto / Salida
-                </button>
-              </div>
+              ))}
             </div>
           )}
 
           <div>
-            <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Concepto *</label>
+            <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Motivo *</label>
             <input
-              type="text" required
+              type="text" required maxLength={50} list="motivos-caja"
+              value={form.categoria}
+              onChange={(e) => setForm({ ...form, categoria: e.target.value })}
+              placeholder={tipo === 'INGRESO' ? 'Ej: Sponsor, Venta de indumentaria, Rifa...' : 'Ej: Sueldo DT, Inscripción liga, Obra...'}
+              className={claseInput}
+            />
+            <datalist id="motivos-caja">
+              {sugerencias.map((s) => <option key={s} value={s} />)}
+            </datalist>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Detalle (opcional)</label>
+            <input
+              type="text" maxLength={255}
               value={form.concepto}
-              onChange={e => setForm({ ...form, concepto: e.target.value })}
-              placeholder={tipo === 'INGRESO' ? 'Ej: Venta de 120 entradas vs San Martín, Recaudación Buffet...' : 'Ej: Compra de 10 pelotas, Pago terna arbitral...'}
-              className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30 focus:border-[#991b1b]"
+              onChange={(e) => setForm({ ...form, concepto: e.target.value })}
+              placeholder="Ej: DT Primera Azul - marzo"
+              className={claseInput}
             />
           </div>
 
@@ -308,53 +395,65 @@ function ModalMovimiento({ movimiento, tipoInicial = 'INGRESO', onClose, onSucce
               <input
                 type="number" step="0.01" min="0.01" required
                 value={form.monto}
-                onChange={e => setForm({ ...form, monto: e.target.value })}
-                placeholder="0.00"
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-bold focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30"
+                onChange={(e) => setForm({ ...form, monto: e.target.value })}
+                placeholder="0"
+                className={`${claseInput} font-bold`}
               />
             </div>
             <div>
               <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Fecha</label>
-              <input
-                type="date"
-                value={form.fecha_gasto}
-                onChange={e => setForm({ ...form, fecha_gasto: e.target.value })}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30"
-              />
+              <input type="date" value={form.fecha_gasto} onChange={(e) => setForm({ ...form, fecha_gasto: e.target.value })} className={claseInput} />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3">
-            <div>
-              <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Método de Cobro/Pago</label>
-              <select
-                value={form.metodo_pago}
-                onChange={e => setForm({ ...form, metodo_pago: e.target.value })}
-                className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30"
-              >
-                <option>Efectivo</option>
-                <option>Transferencia</option>
-                <option>MercadoPago</option>
-                <option>Débito</option>
-                <option>Crédito</option>
-                <option>Cheque</option>
-              </select>
-            </div>
+          <div>
+            <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Método</label>
+            <select value={form.metodo_pago} onChange={(e) => setForm({ ...form, metodo_pago: e.target.value })} className={claseInput}>
+              {['Efectivo', 'Transferencia', 'MercadoPago', 'Débito', 'Crédito', 'Cheque'].map((m) => <option key={m}>{m}</option>)}
+            </select>
           </div>
+
+          <div>
+            <label className="block text-[11px] font-title font-bold text-slate-700 uppercase mb-1">Jugador (opcional)</label>
+            <BuscadorJugador valor={jugador} onChange={setJugador} />
+          </div>
+
+          {pendientes.length > 0 && (
+            <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 space-y-2">
+              <p className="text-[11px] font-title font-bold text-amber-900 uppercase">
+                {jugador.etiqueta} debe esto. Si viene a pagar una de estas, usá Cobrar:
+              </p>
+              <ul className="space-y-1.5">
+                {pendientes.map((c) => (
+                  <li key={c.id_cargo} className="flex flex-wrap items-center justify-between gap-2 bg-white rounded-lg px-2.5 py-1.5 border border-amber-100">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-title font-bold text-slate-900">{tituloDeuda(c)} · {formatearMonto(c.saldo)}</span>
+                      <span className={`inline-block mt-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold ${c.est.clase}`}>{c.est.texto}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onCobrarDeuda?.({ id_jugador: cuenta.id_jugador, nombre: cuenta.nombre, apellido: cuenta.apellido })}
+                      className="bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-3 py-1 rounded-lg text-[11px] font-headline uppercase tracking-wider"
+                    >
+                      Cobrar
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-[11px] text-amber-800">Si no es ninguna, seguí y guardalo como un movimiento suelto.</p>
+            </div>
+          )}
 
           <div className="flex gap-2 pt-2">
             <button
               type="submit" disabled={cargando}
-              className={`flex-1 py-3 rounded-xl font-headline uppercase text-xs tracking-wider transition-colors shadow-sm text-white ${
+              className={`flex-1 py-3 rounded-xl font-headline uppercase text-xs tracking-wider transition-colors shadow-sm text-white disabled:opacity-60 ${
                 tipo === 'INGRESO' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-[#991b1b] hover:bg-[#7f1d1d]'
               }`}
             >
-              {cargando ? 'Guardando...' : (isEdit ? 'Actualizar' : (tipo === 'INGRESO' ? 'Confirmar Entrada' : 'Confirmar Gasto'))}
+              {cargando ? 'Guardando...' : 'Guardar'}
             </button>
-            <button
-              type="button" onClick={onClose}
-              className="px-5 py-3 bg-slate-100 hover:bg-slate-200 rounded-xl font-title font-bold text-xs text-slate-700 transition-colors"
-            >
+            <button type="button" onClick={onClose} className="px-5 py-3 bg-slate-100 hover:bg-slate-200 rounded-xl font-title font-bold text-xs text-slate-700 transition-colors">
               Cancelar
             </button>
           </div>
@@ -384,6 +483,10 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
   const [filtroTipoMov, setFiltroTipoMov] = useState(''); // '' | 'INGRESO' | 'EGRESO'
   const [filtroCategoriaMov, setFiltroCategoriaMov] = useState('');
   const [busquedaMov, setBusquedaMov] = useState('');
+  const [filtroJugadorMov, setFiltroJugadorMov] = useState(null); // { id_jugador, etiqueta }
+  const [desdeMov, setDesdeMov] = useState('');
+  const [hastaMov, setHastaMov] = useState('');
+  const [motivosCaja, setMotivosCaja] = useState([]);
 
   // Paginación de caja (server-side)
   const LIMIT_CAJA = 20;
@@ -394,6 +497,9 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
   const filtroTipoMovRef   = useRef('');
   const filtroCategoriaMovRef = useRef('');
   const busquedaMovRef     = useRef('');
+  const filtroJugadorMovRef = useRef(null);
+  const desdeMovRef        = useRef('');
+  const hastaMovRef        = useRef('');
   const paginaCajaRef      = useRef(1);
   const busquedaTimeoutRef = useRef(null);
 
@@ -401,13 +507,12 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
   const now = new Date();
   const [resMes, setResMes] = useState(now.getMonth() + 1);
   const [resAnio, setResAnio] = useState(now.getFullYear());
+  const [balanceAnual, setBalanceAnual] = useState(null);
 
   // Modales
   const [jugadorCuenta, setJugadorCuenta] = useState(null);
   const [mostrarCargarDeuda, setMostrarCargarDeuda] = useState(false);
-  const [mostrarConceptos, setMostrarConceptos] = useState(false);
   const [vistaCobros, setVistaCobros] = useState('jugadores'); // 'jugadores' | 'planilla'
-  const [conceptosCaja, setConceptosCaja] = useState([]);
   const [movimientoEditar, setMovimientoEditar] = useState(null);
   const [tipoMovimientoModal, setTipoMovimientoModal] = useState('INGRESO');
   const [mostrarModalMovimiento, setMostrarModalMovimiento] = useState(false);
@@ -440,6 +545,10 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
       else if (filtroTipoMovRef.current)  params.append('tipo',   filtroTipoMovRef.current);
       if (filtroCategoriaMovRef.current)  params.append('categoria', filtroCategoriaMovRef.current);
       if (busquedaMovRef.current.trim())  params.append('q',      busquedaMovRef.current.trim());
+      if (filtroJugadorMovRef.current)    params.append('id_jugador', String(filtroJugadorMovRef.current.id_jugador));
+      // Días completos en hora del club
+      if (desdeMovRef.current) params.append('desde', `${desdeMovRef.current}T00:00:00-03:00`);
+      if (hastaMovRef.current) params.append('hasta', `${hastaMovRef.current}T23:59:59-03:00`);
       params.append('limit',  String(LIMIT_CAJA));
 
       const pedirPagina = () => {
@@ -465,8 +574,12 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
 
   const cargarResumen = useCallback(async () => {
     try {
-      const res = await api.get(`/gastos/resumen?mes=${resMes}&anio=${resAnio}`);
+      const [res, resBalance] = await Promise.all([
+        api.get(`/gastos/resumen?mes=${resMes}&anio=${resAnio}`),
+        api.get(`/gastos/balance?anio=${resAnio}`),
+      ]);
       setResumen(res.data.data);
+      setBalanceAnual(resBalance.data.data);
     } catch (err) {
       console.error('[FinanzasManager] cargarResumen:', err);
     }
@@ -482,10 +595,11 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
     return () => clearTimeout(busquedaTimeoutRef.current);
   }, []);
 
+  // Motivos ya usados, para sugerir en el filtro de la caja
   useEffect(() => {
-    if (tab !== 'caja' || conceptosCaja.length) return;
-    api.get('/cobros/conceptos').then(res => setConceptosCaja(res.data.data || [])).catch(() => {});
-  }, [tab, conceptosCaja.length]);
+    if (tab !== 'caja') return;
+    api.get('/gastos/categorias').then(res => setMotivosCaja((res.data.data || []).map(c => c.categoria))).catch(() => {});
+  }, [tab]);
 
   // Conteos rápidos de cuotas
   const conteos = jugadores.reduce((acc, j) => {
@@ -516,13 +630,40 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
     cargarMovimientos();
   };
 
-  const handleCambioCategoriaMov = (val) => {
-    setFiltroCategoriaMov(val);
-    filtroCategoriaMovRef.current = val;
+  const recargarDesdePrimera = () => {
     setPaginaCaja(1);
     paginaCajaRef.current = 1;
     cargarMovimientos();
   };
+
+  const handleCambioCategoriaMov = (val) => {
+    setFiltroCategoriaMov(val);
+    filtroCategoriaMovRef.current = val;
+    clearTimeout(busquedaTimeoutRef.current);
+    busquedaTimeoutRef.current = setTimeout(recargarDesdePrimera, 450);
+  };
+
+  const handleCambioJugadorMov = (val) => {
+    setFiltroJugadorMov(val);
+    filtroJugadorMovRef.current = val;
+    recargarDesdePrimera();
+  };
+
+  const handleCambioFechaMov = (campo, val) => {
+    if (campo === 'desde') { setDesdeMov(val); desdeMovRef.current = val; } else { setHastaMov(val); hastaMovRef.current = val; }
+    recargarDesdePrimera();
+  };
+
+  const limpiarFiltrosMov = () => {
+    setBusquedaMov(''); busquedaMovRef.current = '';
+    setFiltroTipoMov(''); filtroTipoMovRef.current = '';
+    setFiltroCategoriaMov(''); filtroCategoriaMovRef.current = '';
+    setFiltroJugadorMov(null); filtroJugadorMovRef.current = null;
+    setDesdeMov(''); desdeMovRef.current = '';
+    setHastaMov(''); hastaMovRef.current = '';
+    recargarDesdePrimera();
+  };
+  const hayFiltrosMov = Boolean(busquedaMov || filtroTipoMov || filtroCategoriaMov || filtroJugadorMov || desdeMov || hastaMov);
 
   const handleCambioBusquedaMov = (val) => {
     setBusquedaMov(val);
@@ -553,9 +694,9 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
               <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse"></span>
               <span className="text-[11px] font-mono tracking-widest text-slate-300 uppercase">Tesorería Central</span>
             </div>
-            <h1 className="font-headline text-2xl uppercase tracking-wide mt-0.5">Finanzas y Entradas del Club</h1>
+            <h1 className="font-headline text-2xl uppercase tracking-wide mt-0.5">Finanzas del Club</h1>
             <p className="text-xs text-slate-300 font-title mt-0.5">
-              Control unificado de Cuotas de Socios, Entradas directas (partidos, sponsors, buffet) y Egresos operativos.
+              Cuotas de los jugadores, toda la plata que entra y sale, y el balance del año.
             </p>
           </div>
 
@@ -568,7 +709,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
               }}
               className="flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-headline uppercase text-xs tracking-wider transition-all shadow-sm hover:scale-102"
             >
-              <FaPlus /> Nueva Entrada
+              <FaPlus /> Entra plata
             </button>
             <button
               onClick={() => {
@@ -578,7 +719,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
               }}
               className="flex items-center gap-2 bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-4 py-2.5 rounded-xl font-headline uppercase text-xs tracking-wider transition-all shadow-sm hover:scale-102"
             >
-              <FaPlus /> Nuevo Gasto
+              <FaPlus /> Sale plata
             </button>
           </div>
         </div>
@@ -586,9 +727,9 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
         {/* Pestañas de Navegación */}
         <div className="flex border-b border-slate-200 bg-slate-50 px-6 gap-2 overflow-x-auto">
           {[
-            { id: 'cobros',  label: 'Cobros y Deudas',          icon: FaMoneyBillWave },
-            { id: 'caja',    label: 'Libro de Caja (Entradas/Salidas)', icon: FaCoins         },
-            { id: 'resumen', label: 'Balance y Tesorería',     icon: FaChartLine     },
+            { id: 'cobros',  label: 'Cuotas y deudas',     icon: FaMoneyBillWave },
+            { id: 'caja',    label: 'Entradas y salidas',  icon: FaCoins         },
+            { id: 'resumen', label: 'Balance',             icon: FaChartLine     },
           ].map(t => {
             const Icon = t.icon;
             const activo = tab === t.id;
@@ -608,6 +749,13 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
             );
           })}
         </div>
+        <p className="px-6 py-2.5 text-xs text-slate-600 font-title bg-white">
+          {{
+            cobros: 'Lo que deben los jugadores. Tocá un jugador para ver sus deudas y cobrar.',
+            caja: 'Toda la plata que entra o sale del club. Los cobros de cuotas aparecen solos.',
+            resumen: 'Cuánto entró y salió por motivo, mes a mes.',
+          }[tab]}
+        </p>
       </div>
 
       {/* ═══ TAB 1: COBROS Y DEUDAS ═══ */}
@@ -630,16 +778,10 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
             </div>
             <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={() => setMostrarConceptos(true)}
-              className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl text-slate-700 text-xs font-title font-bold transition-colors"
-            >
-              Conceptos
-            </button>
-            <button
               onClick={() => setMostrarCargarDeuda(true)}
               className="flex items-center gap-2 bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-4 py-2 rounded-xl font-headline uppercase text-xs tracking-wider shadow-sm"
             >
-              <FaPlus /> Cargar deuda
+              <FaPlus /> Cargar cuota o deuda
             </button>
             </div>
           </div>
@@ -734,20 +876,12 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                     <EstadoBadge estado={j.estado_cuota} />
                   </div>
                   <div className="flex items-center justify-between gap-2 text-xs text-slate-600 pt-2 border-t border-slate-100">
-                    <div>
-                      <span className="text-[10px] text-slate-400 block uppercase font-mono">Debe</span>
-                      <span className={`font-mono font-bold ${Number(j.deuda_vencida) > 0 ? 'text-red-600' : 'text-slate-800'}`}>
-                        {formatearMonto(j.deuda_total)}
-                      </span>
-                      {Number(j.deuda_vencida) > 0 && (
-                        <span className="block text-[10px] text-red-600">{formatearMonto(j.deuda_vencida)} vencido</span>
-                      )}
-                    </div>
+                    <span className={`font-title font-bold ${resumenDeudaJugador(j).color}`}>{resumenDeudaJugador(j).texto}</span>
                     <button
                       onClick={() => setJugadorCuenta(j)}
-                      className="bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-3.5 py-1.5 rounded-xl text-xs font-headline uppercase tracking-wider transition-colors shadow-sm"
+                      className="bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-3.5 py-1.5 rounded-xl text-xs font-headline uppercase tracking-wider transition-colors shadow-sm shrink-0"
                     >
-                      Estado de cuenta
+                      Ver y cobrar
                     </button>
                   </div>
                 </div>
@@ -768,8 +902,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                     <tr className="bg-slate-50 border-b border-slate-200 font-headline text-[11px] text-slate-500 uppercase tracking-wider">
                       <th className="p-3.5">Jugador / Socio</th>
                       <th className="p-3.5">Equipos</th>
-                      <th className="p-3.5">Debe</th>
-                      <th className="p-3.5">Vencido</th>
+                      <th className="p-3.5">Situación</th>
                       <th className="p-3.5">Estado</th>
                       <th className="p-3.5 text-right">Acciones</th>
                     </tr>
@@ -782,17 +915,14 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                           <span className="text-[11px] text-slate-400 font-mono">DNI: {j.dni || '—'}</span>
                         </td>
                         <td className="p-3.5 text-slate-600 font-bold">{j.equipos_texto || '—'}</td>
-                        <td className="p-3.5 font-mono font-bold text-slate-800">{formatearMonto(j.deuda_total)}</td>
-                        <td className={`p-3.5 font-mono font-bold ${Number(j.deuda_vencida) > 0 ? 'text-red-600' : 'text-slate-400'}`}>
-                          {formatearMonto(j.deuda_vencida)}
-                        </td>
+                        <td className={`p-3.5 font-bold ${resumenDeudaJugador(j).color}`}>{resumenDeudaJugador(j).texto}</td>
                         <td className="p-3.5"><EstadoBadge estado={j.estado_cuota} /></td>
                         <td className="p-3.5 text-right">
                           <button
                             onClick={() => setJugadorCuenta(j)}
                             className="bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-3 py-1.5 rounded-lg text-[11px] font-headline uppercase tracking-wider transition-colors shadow-sm"
                           >
-                            Estado de cuenta
+                            Ver y cobrar
                           </button>
                         </td>
                       </tr>
@@ -811,56 +941,63 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
       {/* ═══ TAB 2: LIBRO DE CAJA (ENTRADAS Y GASTOS) ═══ */}
       {tab === 'caja' && (
         <div className="space-y-5 animate-fadeIn">
-          {/* Barra de Filtros y Búsqueda */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row gap-3 shadow-sm">
-            <div className="relative flex-1">
+          {/* Filtros: texto, entra/sale, motivo, jugador y fechas */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shadow-sm">
+            <div className="relative">
               <FaSearch className="absolute left-3 top-3 text-slate-400 text-xs" />
               <input
                 type="text"
-                placeholder="Buscar por concepto..."
+                placeholder="Buscar por motivo o detalle..."
                 value={busquedaMov}
                 onChange={e => handleCambioBusquedaMov(e.target.value)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-4 py-2 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#991b1b]/30"
               />
             </div>
-
             <select
               value={filtroTipoMov}
               onChange={e => handleCambioTipoMov(e.target.value)}
               className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 focus:outline-none"
             >
-              <option value="">Todos los movimientos</option>
-              <option value="INGRESO">Solo Entradas / Ingresos</option>
-              <option value="EGRESO">Solo Gastos / Salidas</option>
-              <option value={FILTRO_ANULADOS}>Movimientos anulados</option>
+              <option value="">Entra y sale</option>
+              <option value="INGRESO">Solo lo que entra</option>
+              <option value="EGRESO">Solo lo que sale</option>
+              <option value={FILTRO_ANULADOS}>Anulados</option>
             </select>
-
-            <select
+            <input
+              type="text" list="motivos-filtro"
+              placeholder="Motivo"
               value={filtroCategoriaMov}
               onChange={e => handleCambioCategoriaMov(e.target.value)}
-              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-700 focus:outline-none"
-            >
-              <option value="">Todas las categorías</option>
-              {conceptosCaja.length > 0 && (
-                <optgroup label="Cobros a jugadores">
-                  {conceptosCaja.map(c => <option key={c.id_concepto} value={c.nombre}>{c.nombre}</option>)}
-                </optgroup>
+              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-medium focus:outline-none"
+            />
+            <datalist id="motivos-filtro">
+              {motivosCaja.map(m => <option key={m} value={m} />)}
+            </datalist>
+            <BuscadorJugador valor={filtroJugadorMov} onChange={handleCambioJugadorMov} placeholder="Jugador" />
+            <label className="flex items-center gap-2 text-[11px] font-title font-bold text-slate-500 uppercase">
+              Desde
+              <input type="date" value={desdeMov} onChange={e => handleCambioFechaMov('desde', e.target.value)}
+                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none" />
+            </label>
+            <label className="flex items-center gap-2 text-[11px] font-title font-bold text-slate-500 uppercase">
+              Hasta
+              <input type="date" value={hastaMov} onChange={e => handleCambioFechaMov('hasta', e.target.value)}
+                className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none" />
+            </label>
+            <div className="flex gap-2 sm:col-span-2">
+              {hayFiltrosMov && (
+                <button onClick={limpiarFiltrosMov} className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 rounded-xl text-slate-700 text-xs font-title font-bold">
+                  Limpiar filtros
+                </button>
               )}
-              <optgroup label="Ingresos">
-                {CATEGORIAS_ENTRADA.map(c => <option key={c} value={c}>{c}</option>)}
-              </optgroup>
-              <optgroup label="Gastos">
-                {CATEGORIAS_GASTO.map(c => <option key={c} value={c}>{c}</option>)}
-              </optgroup>
-            </select>
-
-            <button
-              onClick={cargarMovimientos}
-              className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 text-xs font-title font-bold transition-colors shrink-0"
-            >
-              <FaSyncAlt className={cargandoMovimientos ? 'animate-spin' : ''} />
-              <span className="hidden sm:inline">Refrescar</span>
-            </button>
+              <button
+                onClick={cargarMovimientos}
+                className="flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-xl text-slate-700 text-xs font-title font-bold transition-colors"
+              >
+                <FaSyncAlt className={cargandoMovimientos ? 'animate-spin' : ''} />
+                <span>Refrescar</span>
+              </button>
+            </div>
           </div>
 
           {/* Vista móvil: Cards de movimientos */}
@@ -883,10 +1020,16 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                             : 'bg-red-50 text-red-700 border border-red-200'
                         }`}>
                           {esIngreso ? <FaArrowDown className="text-[9px]" /> : <FaArrowUp className="text-[9px]" />}
-                          {esIngreso ? 'Entrada' : 'Gasto'}
+                          {esIngreso ? 'Entra' : 'Sale'}
                         </span>
-                        <h4 className="font-bold text-slate-900 text-sm leading-tight">{m.concepto}</h4>
-                        <span className="text-[11px] text-slate-500 font-medium">{m.categoria} · {m.metodo_pago || 'Efectivo'}</span>
+                        <OrigenMovimiento movimiento={m} />
+                        <h4 className="font-bold text-slate-900 text-sm leading-tight">{m.categoria}</h4>
+                        {m.concepto && m.concepto !== m.categoria && (
+                          <span className="block text-[11px] text-slate-600">{m.concepto}</span>
+                        )}
+                        <span className="text-[11px] text-slate-500 font-medium">
+                          {m.nombre_jugador ? `${m.nombre_jugador} · ` : ''}{m.metodo_pago || 'Efectivo'}
+                        </span>
                         {anulado && <DetalleAnulacion movimiento={m} />}
                       </div>
                       <div className={`font-headline text-lg font-bold shrink-0 ${anulado ? 'text-slate-400 line-through' : esIngreso ? 'text-emerald-600' : 'text-red-600'}`}>
@@ -943,8 +1086,8 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 font-headline text-[11px] text-slate-500 uppercase tracking-wider">
                       <th className="p-3.5">Tipo</th>
-                      <th className="p-3.5">Concepto</th>
-                      <th className="p-3.5">Categoría</th>
+                      <th className="p-3.5">Motivo y detalle</th>
+                      <th className="p-3.5">Jugador</th>
                       <th className="p-3.5">Método</th>
                       <th className="p-3.5">Fecha</th>
                       <th className="p-3.5 text-right">Monto</th>
@@ -964,18 +1107,18 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                                 : 'bg-red-50 text-red-700 border border-red-200'
                             }`}>
                               {esIngreso ? <FaArrowDown className="text-[9px]" /> : <FaArrowUp className="text-[9px]" />}
-                              {esIngreso ? 'Entrada' : 'Gasto'}
+                              {esIngreso ? 'Entra' : 'Sale'}
                             </span>
+                            <div className="mt-1"><OrigenMovimiento movimiento={m} /></div>
                           </td>
                           <td className="p-3.5">
-                            <span className="font-bold text-slate-900 text-sm">{m.concepto}</span>
+                            <span className="font-bold text-slate-900 text-sm block">{m.categoria}</span>
+                            {m.concepto && m.concepto !== m.categoria && (
+                              <span className="text-[11px] text-slate-500">{m.concepto}</span>
+                            )}
                             {anulado && <DetalleAnulacion movimiento={m} />}
                           </td>
-                          <td className="p-3.5">
-                            <span className="bg-slate-100 text-slate-600 text-[11px] px-2.5 py-0.5 rounded-full font-bold">
-                              {m.categoria}
-                            </span>
-                          </td>
+                          <td className="p-3.5 text-slate-600 font-medium">{m.nombre_jugador || '—'}</td>
                           <td className="p-3.5 text-slate-500 font-medium">{m.metodo_pago || 'Efectivo'}</td>
                           <td className="p-3.5 text-slate-500 font-mono">{formatFecha(m.fecha_gasto)}</td>
                           <td className="p-3.5 text-right font-headline text-base">
@@ -1092,7 +1235,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                 onChange={e => setResAnio(parseInt(e.target.value))}
                 className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-700 focus:outline-none"
               >
-                {[2024, 2025, 2026, 2027].map(y => (
+                {Array.from({ length: 5 }, (_, i) => now.getFullYear() - 3 + i).map(y => (
                   <option key={y} value={y}>{y}</option>
                 ))}
               </select>
@@ -1203,30 +1346,26 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
                 </div>
               )}
 
-              {resumen.categorias && resumen.categorias.length > 0 && (
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-                  <h3 className="font-headline text-sm uppercase text-slate-800 tracking-wider mb-4 flex items-center gap-2">
-                    <FaTag className="text-[#991b1b]" /> Desglose por Categorías del Período
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    {resumen.categorias.map((c, i) => {
-                      const esIngreso = c.tipo === 'INGRESO';
-                      return (
-                        <div key={i} className="p-3.5 rounded-xl border border-slate-100 bg-slate-50 flex items-center justify-between">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className={`w-2 h-2 rounded-full ${esIngreso ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
-                              <span className="font-bold text-xs text-slate-800">{c.categoria}</span>
-                            </div>
-                            <span className="text-[10px] text-slate-400 font-mono mt-0.5 block">{c.cantidad} operaciones</span>
-                          </div>
-                          <div className={`font-headline text-sm font-bold ${esIngreso ? 'text-emerald-700' : 'text-red-600'}`}>
-                            {esIngreso ? '+' : '-'}{formatMoney(c.subtotal)}
-                          </div>
-                        </div>
-                      );
-                    })}
+              {balanceAnual && (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                  <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100">
+                    <h3 className="font-headline text-sm uppercase text-slate-800 tracking-wider flex items-center gap-2">
+                      <FaTag className="text-[#991b1b]" /> Balance {balanceAnual.anio} por motivo
+                    </h3>
+                    {balanceAnual.filas.length > 0 && (
+                      <button
+                        onClick={() => descargarBalance(balanceAnual)}
+                        className="flex items-center gap-2 bg-[#151f89] hover:bg-[#303a9f] text-white px-4 py-2 rounded-xl font-headline uppercase text-xs tracking-wider"
+                      >
+                        Descargar Excel
+                      </button>
+                    )}
                   </div>
+                  {balanceAnual.filas.length === 0 ? (
+                    <p className="p-8 text-center text-slate-400 font-title text-sm">No hay movimientos en {balanceAnual.anio}.</p>
+                  ) : (
+                    <TablaBalance balance={balanceAnual} />
+                  )}
                 </div>
               )}
             </>
@@ -1239,7 +1378,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
         <EstadoCuentaModal
           jugador={jugadorCuenta}
           onClose={() => setJugadorCuenta(null)}
-          onCambio={cargarJugadores}
+          onCambio={() => { cargarJugadores(); cargarMovimientos(); }}
         />
       )}
 
@@ -1253,7 +1392,6 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
         />
       )}
 
-      {mostrarConceptos && <ConceptosModal onClose={() => setMostrarConceptos(false)} />}
 
       {mostrarModalMovimiento && (
         <ModalMovimiento
@@ -1267,6 +1405,11 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
             mostrarMensaje && mostrarMensaje('exito', msg);
             cargarMovimientos();
             if (tab === 'resumen') cargarResumen();
+          }}
+          onCobrarDeuda={(j) => {
+            setMostrarModalMovimiento(false);
+            setMovimientoEditar(null);
+            setJugadorCuenta(j);
           }}
         />
       )}

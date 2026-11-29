@@ -41,8 +41,16 @@ const exprDeuda = (aliasJugador, soloVencida = false) => `(
       ${soloVencida ? `AND c.fecha_vencimiento < ${HOY_AR}` : ''}
   )`;
 
+// Cantidad de deudas vencidas con saldo (para "Debe $X vencido (N)")
+const exprDeudasVencidas = (aliasJugador) => `(
+    SELECT COUNT(*)::int FROM public.cargo_jugador c
+    WHERE c.activo AND NOT c.no_corresponde AND c.id_jugador = ${aliasJugador}.id_jugador
+      AND c.fecha_vencimiento < ${HOY_AR}
+      AND c.monto > COALESCE((SELECT SUM(pc.monto) FROM public.pago_cargo pc WHERE pc.id_cargo = c.id_cargo AND pc.activo), 0)
+  )`;
+
 const sqlDeudaJugador = (aliasJugador) =>
-  `${exprDeuda(aliasJugador)} AS deuda_total, ${exprDeuda(aliasJugador, true)} AS deuda_vencida`;
+  `${exprDeuda(aliasJugador)} AS deuda_total, ${exprDeuda(aliasJugador, true)} AS deuda_vencida, ${exprDeudasVencidas(aliasJugador)} AS deudas_vencidas`;
 
 const sqlEstadoCuota = (aliasJugador) => `CASE
     WHEN ${aliasJugador}.es_inactivo THEN 'Inactivo'
