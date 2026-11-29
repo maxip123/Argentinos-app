@@ -8,9 +8,13 @@ import {
   copasDe,
   ganadorDeLlave,
   normalizarLlave,
+  resumenCruce,
+  detalleCruce,
+  adjuntarPartidos,
 } from '../../utils/playoffs';
 
-export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando = false }) {
+// partidos: en el historial, los partidos del snapshot (con id_llave) para mostrar el detalle de cada cruce
+export default function PlayoffBracket({ llaves: llavesRecibidas = [], partidos: partidosHistorial = null, cargando = false }) {
   const [copaElegida, setCopaElegida] = useState(null);
 
   if (cargando) {
@@ -42,7 +46,7 @@ export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando 
     );
   }
 
-  const todasLasLlaves = llavesRecibidas.map(normalizarLlave);
+  const todasLasLlaves = adjuntarPartidos(llavesRecibidas, partidosHistorial).map(normalizarLlave);
   const copas = copasDe(todasLasLlaves);
   const copaActiva = copas.includes(copaElegida) ? copaElegida : copas[0];
   const hayCopas = copaActiva !== 'Unica';
@@ -144,6 +148,8 @@ export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando 
                     {llavesDeFase.map((llave) => {
                       const ganadorId = ganadorDeLlave(llave);
                       const penales = esPorPenales(llave);
+                      const resumen = resumenCruce(llave);
+                      const detalle = detalleCruce(llave);
                       const localGano =
                         ganadorId !== null &&
                         ganadorId === Number(llave.id_equipo_local);
@@ -161,8 +167,10 @@ export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando 
                             <span>Partido {llave.orden}</span>
                             {llave.estado_partido === 2 ? (
                               <span className="text-emerald-700 font-bold">
-                                {penales ? 'Penales' : 'Finalizado'}
+                                {penales ? 'Desempate' : 'Finalizado'}
                               </span>
+                            ) : llave.estado_partido === 1 ? (
+                              <span className="text-amber-700 font-bold">En juego</span>
                             ) : (
                               <span className="text-slate-400">Por Jugar</span>
                             )}
@@ -203,7 +211,7 @@ export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando 
                                   : 'bg-slate-100 text-slate-600'
                               }`}
                             >
-                              {llave.estado_partido === 2 ? llave.goles_local : '-'}
+                              {resumen.global ? resumen.global.local : '-'}
                             </span>
                           </div>
 
@@ -242,9 +250,15 @@ export default function PlayoffBracket({ llaves: llavesRecibidas = [], cargando 
                                   : 'bg-slate-100 text-slate-600'
                               }`}
                             >
-                              {llave.estado_partido === 2 ? llave.goles_visitante : '-'}
+                              {resumen.global ? resumen.global.visitante : '-'}
                             </span>
                           </div>
+
+                          {detalle && (
+                            <div className="px-3 py-1.5 border-t border-slate-100 bg-slate-50 text-[10px] font-title text-slate-600">
+                              {detalle}
+                            </div>
+                          )}
                         </div>
                       );
                     })}

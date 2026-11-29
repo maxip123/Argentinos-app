@@ -14,6 +14,9 @@ import ConfirmModal from '../components/ui/ConfirmModal';
 import Paginacion from '../components/ui/Paginacion';
 import usePaginacion from '../hooks/usePaginacion';
 import { aInputFechaHora, desdeInputFechaHora } from '../utils/fechas';
+import { esInterzonal } from '../utils/zonas';
+import { necesitaDesempateFront, desempateInicial } from '../utils/playoffs';
+import DesempateCruce from '../components/admin/DesempateCruce';
 import {
   FaTrophy,
   FaCalendarAlt,
@@ -120,6 +123,8 @@ export default function AdminPage() {
 
   // Formulario de resultado de partido
   const [partidoEditando, setPartidoEditando] = useState(null);
+  // Desempate del partido que define un cruce del cuadro (quién pasa y penales opcionales)
+  const [desempate, setDesempate] = useState(desempateInicial(null));
   const [formResultado, setFormResultado] = useState({
     goles_local: 0,
     goles_visitante: 0,
@@ -204,6 +209,7 @@ export default function AdminPage() {
   // Iniciar edición de resultado y cargar estadísticas si juega Argentinos del Norte
   const iniciarEdicionPartido = async (p) => {
     setPartidoEditando(p);
+    setDesempate(desempateInicial(p));
     setFormResultado({
       goles_local: p.goles_local || 0,
       goles_visitante: p.goles_visitante || 0,
@@ -269,13 +275,26 @@ export default function AdminPage() {
   const handleGuardarResultado = async (e) => {
     e.preventDefault();
     if (!partidoEditando) return;
+    // Partido que define un cruce empatado: hay que elegir quién pasa antes de finalizarlo
+    const hayQueDesempatar = Number(formResultado.estado_partido) === 2
+      && necesitaDesempateFront(partidoEditando, formResultado.goles_local, formResultado.goles_visitante);
+    if (hayQueDesempatar && !desempate.id_equipo_desempate) {
+      mostrarMensaje('error', 'El cruce está empatado: elegí quién pasa.');
+      return;
+    }
+    const numeroONull = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
     setCargandoAccion(true);
     try {
       // 1. Guardar resultado global
-      await api.put(`/partidos/${partidoEditando.id_partido}`, {
+      const resResultado = await api.put(`/partidos/${partidoEditando.id_partido}`, {
         goles_local: Number(formResultado.goles_local),
         goles_visitante: Number(formResultado.goles_visitante),
         estado_partido: Number(formResultado.estado_partido),
+        ...(partidoEditando.id_llave && {
+          id_equipo_desempate: hayQueDesempatar ? Number(desempate.id_equipo_desempate) : null,
+          penales_local: hayQueDesempatar ? numeroONull(desempate.penales_local) : null,
+          penales_visitante: hayQueDesempatar ? numeroONull(desempate.penales_visitante) : null,
+        }),
       });
 
       // 2. Si juega Argentinos del Norte, guardar estadísticas individuales
@@ -293,7 +312,9 @@ export default function AdminPage() {
         });
       }
 
-      mostrarMensaje('exito', 'Resultado y estadísticas guardadas. La tabla de posiciones se recalculó automáticamente.');
+      // Partido de un cruce: el backend avisa si el cruce quedó sin definir o si se dieron de baja partidos de la ronda siguiente
+      const avisoCruce = resResultado.data?.data?.aviso_cruce?.mensaje;
+      mostrarMensaje('exito', avisoCruce || 'Resultado y estadísticas guardadas. La tabla de posiciones se recalculó automáticamente.');
       setPartidoEditando(null);
       setPlantelPartido([]);
       setStatsPartido({});
@@ -354,7 +375,8 @@ export default function AdminPage() {
       id_equipo_visitante: p.id_equipo_visitante || '',
       id_sede: p.id_sede || '',
       fecha_partido: fechaVal,
-      jornada_numero: p.jornada_numero || 1,
+      // Los partidos de un cruce no tienen fecha de fixture: no se les inventa una
+      jornada_numero: p.jornada_numero || (p.id_llave ? '' : 1),
       nombre_partido: p.nombre_partido || '',
       estado_partido: p.estado_partido !== undefined ? p.estado_partido : 0,
       afecta_clasificacion: p.afecta_clasificacion !== undefined ? p.afecta_clasificacion : true,
@@ -378,7 +400,7 @@ export default function AdminPage() {
         id_equipo_local: Number(formEditarPartido.id_equipo_local),
         id_equipo_visitante: Number(formEditarPartido.id_equipo_visitante),
         id_sede: Number(formEditarPartido.id_sede),
-        jornada_numero: Number(formEditarPartido.jornada_numero),
+        jornada_numero: formEditarPartido.jornada_numero === '' ? undefined : Number(formEditarPartido.jornada_numero),
         estado_partido: Number(formEditarPartido.estado_partido),
         afecta_clasificacion: Boolean(formEditarPartido.afecta_clasificacion),
       });
@@ -404,8 +426,10 @@ export default function AdminPage() {
       onConfirm: async () => {
         setCargandoAccion(true);
         try {
-          await api.delete(`/partidos/${p.id_partido}`);
-          mostrarMensaje('exito', 'Partido eliminado correctamente. Tabla de posiciones recalculada.');
+          const resBaja = await api.delete(`/partidos/${p.id_partido}`);
+          mostrarMensaje('exito', resBaja.data?.data?.aviso_cruce?.partidos_dados_de_baja
+            ? resBaja.data.mensaje
+            : 'Partido eliminado correctamente. Tabla de posiciones recalculada.');
           cargarPartidos();
           setModalConfirmacion(prev => ({ ...prev, isOpen: false }));
         } catch (err) {
@@ -1047,6 +1071,18 @@ export default function AdminPage() {
                     </div>
                   </div>
 
+                  {Number(formResultado.estado_partido) === 2 && (
+                    <div className="mt-3">
+                      <DesempateCruce
+                        partido={partidoEditando}
+                        golesLocal={formResultado.goles_local}
+                        golesVisitante={formResultado.goles_visitante}
+                        valor={desempate}
+                        onChange={setDesempate}
+                      />
+                    </div>
+                  )}
+
                   {/* Sección Estadísticas Exclusivas Argentinos del Norte */}
                   {(partidoEditando.local_es_argentinos || partidoEditando.visitante_es_argentinos) && (
                     <div className="mt-4 pt-4 border-t border-[#151f89]/20 space-y-3">
@@ -1271,7 +1307,7 @@ export default function AdminPage() {
                       />
                     </div>
 
-                    <div>
+                    <div className={partidoEditandoDatos?.id_llave ? 'hidden' : ''}>
                       <label className="block text-xs font-title font-bold text-slate-700 uppercase mb-1">
                         Jornada / Fecha Nº
                       </label>
@@ -1372,6 +1408,9 @@ export default function AdminPage() {
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-slate-500 font-mono">
                           {p.nombre_partido || `Fecha ${p.jornada_numero}`}
+                          {esInterzonal(p) && (
+                            <span className="ml-1.5 align-middle bg-blue-50 text-[#151f89] border border-blue-200 text-[9px] px-1.5 py-0.5 rounded font-title font-bold uppercase">Interzonal</span>
+                          )}
                         </span>
                         <EstadoPartido estado={p.estado_partido} className="text-[10px] px-2 py-0.5 rounded-full" />
                       </div>
@@ -1433,6 +1472,9 @@ export default function AdminPage() {
                       <tr key={p.id_partido} className="hover:bg-slate-50/80">
                         <td className="p-3.5 font-bold text-slate-500">
                           {p.nombre_partido || `Fecha ${p.jornada_numero}`}
+                          {esInterzonal(p) && (
+                            <span className="ml-1.5 align-middle bg-blue-50 text-[#151f89] border border-blue-200 text-[9px] px-1.5 py-0.5 rounded font-title font-bold uppercase">Interzonal</span>
+                          )}
                         </td>
                         <td className="p-3.5 font-bold text-slate-900">{p.equipo_local}</td>
                         <td className="p-3.5 text-center font-headline text-base text-slate-900">
