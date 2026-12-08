@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Navbar from './components/layout/Navbar';
 import Footer from './components/layout/Footer';
@@ -10,6 +10,9 @@ import LegalPage from './pages/LegalPage';
 import LoginPage from './pages/LoginPage';
 import AdminPage from './pages/AdminPage';
 import { useAuthStore } from './stores/authStore';
+
+// El manual pesa bastante (animaciones y textos): se baja solo cuando alguien lo abre
+const ManualPage = lazy(() => import('./pages/ManualPage'));
 
 function RutaProtegida({ children }) {
   const { estaAutenticado, token } = useAuthStore();
@@ -60,6 +63,16 @@ export default function App() {
               element={
                 <RutaProtegida>
                   <AdminPage />
+                </RutaProtegida>
+              }
+            />
+            <Route
+              path="/admin/manual"
+              element={
+                <RutaProtegida>
+                  <Suspense fallback={<div className="p-10 text-center text-slate-500 font-title">Cargando el manual...</div>}>
+                    <ManualPage />
+                  </Suspense>
                 </RutaProtegida>
               }
             />

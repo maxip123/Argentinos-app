@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuthStore } from '../stores/authStore';
 import api from '../api/axios';
 import ClubShield from '../components/ui/ClubShield';
@@ -36,6 +36,7 @@ import {
   FaEdit,
   FaTrash,
   FaTimes,
+  FaBookOpen,
 } from 'react-icons/fa';
 
 const ESTADOS_PARTIDO = {
@@ -534,15 +535,24 @@ export default function AdminPage() {
             </p>
           </div>
 
-          {moduloActivo !== 'menu' && (
-            <button
-              onClick={() => setModuloActivo('menu')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-title font-bold text-sm uppercase transition-colors"
+          <div className="flex flex-wrap items-center gap-2">
+            {moduloActivo !== 'menu' && (
+              <button
+                onClick={() => setModuloActivo('menu')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-title font-bold text-sm uppercase transition-colors"
+              >
+                <FaArrowLeft />
+                <span>Volver a Módulos</span>
+              </button>
+            )}
+            <Link
+              to="/admin/manual"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#151f89] hover:bg-[#0e1666] text-white font-title font-bold text-sm uppercase transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#151f89]"
             >
-              <FaArrowLeft />
-              <span>Volver a Módulos</span>
-            </button>
-          )}
+              <FaBookOpen />
+              <span>Manual de uso</span>
+            </Link>
+          </div>
         </div>
       </header>
 
