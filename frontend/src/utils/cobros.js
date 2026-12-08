@@ -64,6 +64,9 @@ export function resumenDeudaJugador(j) {
       texto: `Debe ${formatearMonto(vencida)} vencido${cuantas ? ` (${cuantas})` : ''}`, color: 'text-red-600',
     };
   }
+  if (j.estado_cuota === 'Sin cuotas') {
+    return { badge: 'Sin cuotas', badgeColor: 'bg-sky-50 text-sky-700 border border-sky-200', texto: 'Nunca se le cargó una cuota', color: 'text-sky-700' };
+  }
   if (total > 0) return { badge: 'Al día', badgeColor: VERDE, texto: `${formatearMonto(total)} por vencer`, color: 'text-slate-600' };
   return { badge: 'Al día', badgeColor: VERDE, texto: 'Sin deudas', color: 'text-emerald-700' };
 }

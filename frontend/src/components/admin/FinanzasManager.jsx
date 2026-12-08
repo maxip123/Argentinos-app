@@ -28,6 +28,7 @@ import {
   FaReceipt,
   FaTag,
   FaSearch,
+  FaRegFileAlt,
 } from 'react-icons/fa';
 
 /* ─── helpers ──────────────────────────────────────────────────────────────── */
@@ -39,6 +40,7 @@ const MESES = [
 const ESTADO_CONFIG = {
   'Al dia':   { label: 'Al día',            color: 'bg-emerald-50 text-emerald-700 border border-emerald-200', icon: FaCheckCircle },
   'Pendiente':{ label: 'Con deuda vencida', color: 'bg-amber-50 text-amber-700 border border-amber-200',     icon: FaClock },
+  'Sin cuotas':{ label: 'Sin cuotas cargadas', color: 'bg-sky-50 text-sky-700 border border-sky-200',        icon: FaRegFileAlt },
   'Inactivo': { label: 'Inactivo',          color: 'bg-slate-100 text-slate-500 border border-slate-200',    icon: FaUserSlash },
 };
 
@@ -787,10 +789,11 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
           </div>
 
           {vistaCobros === 'planilla' ? <PlanillaEquipo /> : (<>
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {[
               { estado: 'Al dia',    icon: FaCheckCircle, bg: 'bg-emerald-50/70', border: 'border-emerald-200', text: 'text-emerald-700', num: 'text-emerald-800' },
               { estado: 'Pendiente', icon: FaClock,       bg: 'bg-amber-50/70',   border: 'border-amber-200',   text: 'text-amber-700',   num: 'text-amber-800'   },
+              { estado: 'Sin cuotas', icon: FaRegFileAlt, bg: 'bg-sky-50/70',     border: 'border-sky-200',     text: 'text-sky-700',     num: 'text-sky-800'     },
               { estado: 'Inactivo',  icon: FaUserSlash,   bg: 'bg-slate-100',     border: 'border-slate-200',   text: 'text-slate-500',   num: 'text-slate-700'   },
             ].map(({ estado, icon: Icon, bg, border, text, num }) => (
               <button
@@ -846,6 +849,7 @@ export default function FinanzasManager({ divisiones = [], mostrarMensaje }) {
               <option value="">Todos los estados</option>
               <option value="Al dia">Al día</option>
               <option value="Pendiente">Con deuda vencida</option>
+              <option value="Sin cuotas">Sin cuotas cargadas</option>
               <option value="Inactivo">Inactivo</option>
             </select>
             <button
