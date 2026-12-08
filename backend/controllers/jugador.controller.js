@@ -1,6 +1,6 @@
 const { query } = require('../config/db');
 const { respuestaExito, respuestaError } = require('../utils/respuesta');
-const { HOY_AR, exprDeuda, sqlDeudaJugador, sqlEstadoCuota } = require('../utils/deudas');
+const { HOY_AR, exprDeuda, exprTieneCargos, sqlDeudaJugador, sqlEstadoCuota } = require('../utils/deudas');
 
 // Domicilio y obra social (dato de salud) solo los ven y editan estos roles
 const ROLES_DATOS_SENSIBLES = ['Superadmin', 'Administrador'];
@@ -94,7 +94,9 @@ const obtenerTodos = async (req, res) => {
       if (estado_cuota === 'pendiente') {
         sql += ` AND j.es_inactivo = FALSE AND ${exprDeuda('j', true)} > 0`;
       } else if (estado_cuota === 'al_dia') {
-        sql += ` AND j.es_inactivo = FALSE AND ${exprDeuda('j', true)} = 0`;
+        sql += ` AND j.es_inactivo = FALSE AND ${exprDeuda('j', true)} = 0 AND ${exprTieneCargos('j')}`;
+      } else if (estado_cuota === 'sin_cuotas') {
+        sql += ` AND j.es_inactivo = FALSE AND NOT ${exprTieneCargos('j')}`;
       } else if (estado_cuota === 'inactivo') {
         sql += ` AND j.es_inactivo = TRUE`;
       } else if (estado_cuota === 'activos') {

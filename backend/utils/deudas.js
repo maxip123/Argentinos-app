@@ -41,12 +41,25 @@ const exprDeuda = (aliasJugador, soloVencida = false) => `(
       ${soloVencida ? `AND c.fecha_vencimiento < ${HOY_AR}` : ''}
   )`;
 
+// Cantidad de deudas vencidas con saldo (para "Debe $X vencido (N)")
+const exprDeudasVencidas = (aliasJugador) => `(
+    SELECT COUNT(*)::int FROM public.cargo_jugador c
+    WHERE c.activo AND NOT c.no_corresponde AND c.id_jugador = ${aliasJugador}.id_jugador
+      AND c.fecha_vencimiento < ${HOY_AR}
+      AND c.monto > COALESCE((SELECT SUM(pc.monto) FROM public.pago_cargo pc WHERE pc.id_cargo = c.id_cargo AND pc.activo), 0)
+  )`;
+
 const sqlDeudaJugador = (aliasJugador) =>
-  `${exprDeuda(aliasJugador)} AS deuda_total, ${exprDeuda(aliasJugador, true)} AS deuda_vencida`;
+  `${exprDeuda(aliasJugador)} AS deuda_total, ${exprDeuda(aliasJugador, true)} AS deuda_vencida, ${exprDeudasVencidas(aliasJugador)} AS deudas_vencidas`;
+
+// ¿Se le cargó alguna cuota o deuda alguna vez? Sin ninguna no se puede decir que esté al día.
+const exprTieneCargos = (aliasJugador) =>
+  `EXISTS (SELECT 1 FROM public.cargo_jugador c WHERE c.activo AND c.id_jugador = ${aliasJugador}.id_jugador)`;
 
 const sqlEstadoCuota = (aliasJugador) => `CASE
     WHEN ${aliasJugador}.es_inactivo THEN 'Inactivo'
     WHEN ${exprDeuda(aliasJugador, true)} > 0 THEN 'Pendiente'
+    WHEN NOT ${exprTieneCargos(aliasJugador)} THEN 'Sin cuotas'
     ELSE 'Al dia'
   END`;
 
@@ -54,4 +67,4 @@ const sqlEstadoCuota = (aliasJugador) => `CASE
 const etiquetaPeriodo = (cargo) =>
   cargo.periodo_mes ? `${MESES[cargo.periodo_mes - 1]} ${cargo.periodo_anio}` : cargo.descripcion || '';
 
-module.exports = { HOY_AR, METODOS_PAGO, SQL_CARGOS_CON_SALDO, exprDeuda, sqlDeudaJugador, sqlEstadoCuota, etiquetaPeriodo };
+module.exports = { HOY_AR, METODOS_PAGO, SQL_CARGOS_CON_SALDO, exprDeuda, exprTieneCargos, sqlDeudaJugador, sqlEstadoCuota, etiquetaPeriodo };

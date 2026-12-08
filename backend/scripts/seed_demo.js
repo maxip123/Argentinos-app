@@ -737,6 +737,7 @@ function cajaDeCobros(cargos, pagos, idsPago, nombreConcepto) {
     return [{
       concepto: [concepto, nombreJug.get(c.id_jugador), periodo].filter(Boolean).join(' - '),
       monto: p.monto, fecha_gasto: p.fecha, categoria: concepto, tipo: 'INGRESO', metodo_pago: p.metodo, id_pago: idsPago[i],
+      id_jugador: c.id_jugador,
     }];
   });
 }

@@ -389,7 +389,13 @@ const obtenerHistorialTorneos = async (req, res) => {
     const listaHistorial = snapshots.map((s) => {
       const tabla = Array.isArray(s.tabla_posiciones) ? s.tabla_posiciones : [];
       const playoffs = Array.isArray(s.playoffs) ? s.playoffs : [];
-      const [primero, segundo, tercero] = calcularPodio(tabla, playoffs);
+      // Torneos importados de las planillas: el podio viene escrito (posiciones_finales) y puede no estar
+      const posiciones = s.resumen_estadisticas?.posiciones_finales;
+      const [primero, segundo, tercero] = Array.isArray(posiciones)
+        ? [0, 1, 2].map((i) => (posiciones[i]
+          ? { nombre_equipo: posiciones[i].nombre_equipo, es_argentinos_del_norte: Boolean(posiciones[i].es_argentinos_del_norte) }
+          : null))
+        : calcularPodio(tabla, playoffs);
       const finalPlata = finalDeCopa(playoffs, 'Plata');
       return {
         id_historial: s.id_historial,

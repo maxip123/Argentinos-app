@@ -23,6 +23,7 @@ import {
   FaUsers,
   FaTshirt,
   FaUserSlash,
+  FaRegFileAlt,
 } from 'react-icons/fa';
 
 // 'YYYY-MM-DD' -> 'DD/MM/YYYY'
@@ -296,11 +297,12 @@ export default function JugadoresManager({ divisiones = [] }) {
   // Estado de cuota: lo calcula el backend a partir de las deudas vencidas (ver utils/cobros.js)
   const esAlDia = (j) => j.estado_cuota === 'Al dia';
   const esPendiente = (j) => j.estado_cuota === 'Pendiente';
+  const esSinCuotas = (j) => j.estado_cuota === 'Sin cuotas';
 
-  
   // Métricas para filtros rápidos
   const totalPendientes = jugadores.filter(esPendiente).length;
   const totalAlDia = jugadores.filter(esAlDia).length;
+  const totalSinCuotas = jugadores.filter(esSinCuotas).length;
   const totalInactivos = jugadores.filter(j => j.es_inactivo).length;
   const totalActivos = jugadores.filter(j => !j.es_inactivo).length;
 
@@ -308,6 +310,7 @@ export default function JugadoresManager({ divisiones = [] }) {
   const jugadoresFiltrados = jugadores.filter(j => {
     if (filtroEstado === 'pendientes') return esPendiente(j);
     if (filtroEstado === 'al_dia') return esAlDia(j);
+    if (filtroEstado === 'sin_cuotas') return esSinCuotas(j);
     if (filtroEstado === 'activos') return !j.es_inactivo;
     if (filtroEstado === 'inactivos') return j.es_inactivo;
     return true;
@@ -381,6 +384,7 @@ export default function JugadoresManager({ divisiones = [] }) {
             <option value="todos">Todos los socios ({jugadores.length})</option>
             <option value="pendientes">Cuota Pendiente ({totalPendientes})</option>
             <option value="al_dia">Cuota al Día ({totalAlDia})</option>
+            <option value="sin_cuotas">Sin cuotas cargadas ({totalSinCuotas})</option>
             <option value="activos">Solo Activos ({totalActivos})</option>
             <option value="inactivos">Solo Bajas / Inactivos ({totalInactivos})</option>
           </select>
@@ -434,6 +438,19 @@ export default function JugadoresManager({ divisiones = [] }) {
           >
             <FaCheck className="text-xs" />
             <span>Al Día ({totalAlDia})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFiltroEstado('sin_cuotas')}
+            className={`px-3 py-1 rounded-full text-xs font-bold transition-all flex items-center gap-1.5 ${
+              filtroEstado === 'sin_cuotas'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'bg-sky-50 text-sky-800 hover:bg-sky-100 border border-sky-300'
+            }`}
+          >
+            <FaRegFileAlt className="text-xs" />
+            <span>Sin cuotas cargadas ({totalSinCuotas})</span>
           </button>
 
           <button

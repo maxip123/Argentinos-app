@@ -4,7 +4,7 @@ import { useAuthStore } from '../../../stores/authStore';
 import { FaTimes, FaExclamationCircle, FaPlus } from 'react-icons/fa';
 import { fechaClub, formatFecha } from '../../../utils/fechas';
 import {
-  METODOS_PAGO, COLOR_ESTADO_DEUDA, formatearMonto, leerMonto, tituloDeuda, nombreJugador,
+  METODOS_PAGO, formatearMonto, leerMonto, tituloDeuda, nombreJugador, estadoDeuda,
 } from '../../../utils/cobros';
 import CargarDeudaModal from './CargarDeudaModal';
 
@@ -135,6 +135,7 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
   const [aviso, setAviso] = useState('');
   const [accion, setAccion] = useState(null); // { tipo, id_cargo, pago? }
   const [cargandoDeuda, setCargandoDeuda] = useState(false);
+  const [masAbierto, setMasAbierto] = useState(null); // id_cargo con el menú "Más" abierto
 
   const cargar = useCallback(async () => {
     try {
@@ -155,7 +156,12 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
     onCambio?.();
   };
 
-  const cargos = datos?.cargos || [];
+  // Primero lo vencido, después lo que está por vencer, al final lo pagado y lo que no corresponde
+  const hoy = fechaClub();
+  const cargos = (datos?.cargos || [])
+    .map((c) => ({ ...c, est: estadoDeuda(c, hoy) }))
+    .sort((a, b) => a.est.orden - b.est.orden || String(a.fecha_vencimiento).localeCompare(String(b.fecha_vencimiento)));
+  const otros = datos?.otros_movimientos || [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
@@ -183,7 +189,7 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
               onClick={() => setCargandoDeuda(true)}
               className="flex items-center gap-1.5 bg-[#991b1b] hover:bg-[#7f1d1d] text-white px-3 py-1.5 rounded-lg text-[11px] font-headline uppercase tracking-wider"
             >
-              <FaPlus className="text-[10px]" /> Cargar deuda
+              <FaPlus className="text-[10px]" /> Cargar cuota o deuda
             </button>
           </div>
 
@@ -201,19 +207,17 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
             const accionAca = accion && accion.id_cargo === c.id_cargo ? accion : null;
             const cobrable = !c.no_corresponde && Number(c.saldo) > 0;
             const pagosActivos = (c.pagos || []).filter((p) => p.activo);
+            const puedeNoCorresponde = !c.no_corresponde && pagosActivos.length === 0;
+            const hayMas = puedeNoCorresponde || (puedeAnular && pagosActivos.length > 0);
+            const verMas = masAbierto === c.id_cargo;
             return (
-              <div key={c.id_cargo} className={`border rounded-xl p-3 ${c.estado === 'Vencida' ? 'border-red-200' : 'border-slate-200'}`}>
+              <div key={c.id_cargo} className={`border rounded-xl p-3 ${c.est.orden === 0 ? 'border-red-200' : 'border-slate-200'} ${c.no_corresponde ? 'opacity-70' : ''}`}>
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="font-title font-bold text-slate-900 text-sm">{tituloDeuda(c)}</div>
-                    <div className="text-[11px] text-slate-500">
-                      Vence {formatFecha(c.fecha_vencimiento)}
-                      {c.nombre_equipo ? ` · ${c.nombre_equipo}` : ''}
-                    </div>
+                    {c.nombre_equipo && <div className="text-[11px] text-slate-500">{c.nombre_equipo}</div>}
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${COLOR_ESTADO_DEUDA[c.estado] || ''}`}>
-                    {c.estado === 'Pagada' && c.tiene_canje ? 'Canje' : c.estado}
-                  </span>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${c.est.clase}`}>{c.est.texto}</span>
                 </div>
 
                 <div className="mt-2 grid grid-cols-3 gap-2 text-xs font-title">
@@ -239,7 +243,7 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
                           {p.recibido_por ? ` · recibió ${p.recibido_por}` : ''}
                           {p.observaciones ? ` · ${p.observaciones}` : ''}
                         </span>
-                        {p.activo ? (puedeAnular && (
+                        {p.activo ? (puedeAnular && verMas && (
                           <button
                             onClick={() => setAccion({ tipo: 'anular', id_cargo: c.id_cargo, pago: p })}
                             className="text-red-700 hover:underline font-bold"
@@ -254,7 +258,7 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
                   </ul>
                 )}
 
-                {!accionAca && (cobrable || (!c.no_corresponde && pagosActivos.length === 0)) && (
+                {!accionAca && (cobrable || hayMas) && (
                   <div className="mt-2.5 flex flex-wrap gap-2">
                     {cobrable && (
                       <button
@@ -264,7 +268,16 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
                         Cobrar
                       </button>
                     )}
-                    {!c.no_corresponde && pagosActivos.length === 0 && (
+                    {hayMas && (
+                      <button
+                        onClick={() => setMasAbierto(verMas ? null : c.id_cargo)}
+                        aria-expanded={verMas}
+                        className={`${botonChico} bg-white border border-slate-300 text-slate-600 hover:bg-slate-100`}
+                      >
+                        {verMas ? 'Menos' : 'Más'}
+                      </button>
+                    )}
+                    {verMas && puedeNoCorresponde && (
                       <button
                         onClick={() => setAccion({ tipo: 'no_corresponde', id_cargo: c.id_cargo })}
                         className={`${botonChico} bg-white border border-slate-300 text-slate-600 hover:bg-slate-100`}
@@ -274,6 +287,9 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
                     )}
                   </div>
                 )}
+                {verMas && !accionAca && puedeAnular && pagosActivos.length > 0 && (
+                  <p className="mt-1.5 text-[11px] text-slate-500">Para anular un pago, tocá Anular al lado del pago.</p>
+                )}
 
                 {accionAca && (
                   <FormAccion accion={accionAca} cargo={c} onCancelar={() => setAccion(null)} onHecho={hecho} />
@@ -281,6 +297,25 @@ export default function EstadoCuentaModal({ jugador, onClose, onCambio }) {
               </div>
             );
           })}
+
+          {otros.length > 0 && (
+            <div className="pt-2">
+              <h4 className="font-headline text-xs uppercase tracking-wider text-slate-600 mb-1.5">Otros movimientos</h4>
+              <ul className="space-y-1">
+                {otros.map((m) => (
+                  <li key={m.id_gasto} className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-slate-50 rounded-lg px-2.5 py-1.5">
+                    <span className="text-slate-700">
+                      {formatFecha(m.fecha_gasto)} · {m.tipo === 'INGRESO' ? 'Entró' : 'Salió'} · {m.categoria}
+                      {m.concepto && m.concepto !== m.categoria ? ` (${m.concepto})` : ''}
+                    </span>
+                    <strong className={m.tipo === 'INGRESO' ? 'text-emerald-700' : 'text-red-700'}>
+                      {m.tipo === 'INGRESO' ? '+' : '-'}{formatearMonto(m.monto)}
+                    </strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </div>
 
